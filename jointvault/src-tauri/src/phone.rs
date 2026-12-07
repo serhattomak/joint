@@ -618,7 +618,7 @@ async fn upload(State(app): State<AppHandle>, headers: HeaderMap, mut multipart:
         return e;
     }
     let dir = match crate::settings::get_download_dir(app.clone()) {
-        Ok(dir) => PathBuf::from(dir).join("Telefon"),
+        Ok(dir) => phone_target(Path::new(&dir)),
         Err(e) => {
             return err(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -834,6 +834,74 @@ fn validate_url(url: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+/// yt-dlp'nin tanıdığı medya siteleri. Bu adreslerde içerik türüne bakmadan
+/// yt-dlp kuyruğu seçilir: sayfanın HTML'i asla dosya olarak kaydedilmez.
+fn is_known_media_host(url: &str) -> bool {
+    const HOSTS: &[&str] = &[
+        "youtube.com",
+        "youtu.be",
+        "youtube-nocookie.com",
+        "instagram.com",
+        "instagr.am",
+        "tiktok.com",
+        "twitter.com",
+        "x.com",
+        "facebook.com",
+        "fb.watch",
+        "vimeo.com",
+        "dailymotion.com",
+        "twitch.tv",
+        "kick.com",
+        "soundcloud.com",
+        "reddit.com",
+        "redd.it",
+        "tumblr.com",
+        "bilibili.com",
+        "rumble.com",
+        "streamable.com",
+        "pinterest.com",
+    ];
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    HOSTS.iter().any(|domain| {
+        host == *domain
+            || host
+                .strip_suffix(domain)
+                .map(|prefix| prefix.ends_with('.'))
+                .unwrap_or(false)
+    })
+}
+
+/// Linkin hangi motora gideceği. Format seçimi ya da bilinen medya sitesi
+/// doğrudan yt-dlp der; kalanlarda HTML yanıtı da yt-dlp'ye yönlenir.
+fn link_is_media(url: &str, format_id: Option<&str>, content_type: Option<&str>) -> bool {
+    format_id.is_some()
+        || is_known_media_host(url)
+        || content_type
+            .map(crate::turbo_download::is_html_content_type)
+            .unwrap_or(false)
+}
+
+/// Telefon kaynaklı indirmelerin alt klasörü (yükleme ve link aynı yere iner).
+const PHONE_FOLDER: &str = "Telefon";
+
+/// Telefon kaynaklı indirmelerin hedefi: `<indirme klasörü>/Telefon`.
+fn phone_target(root: &Path) -> PathBuf {
+    root.join(PHONE_FOLDER)
+}
+
+fn phone_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = phone_target(Path::new(&crate::settings::get_download_dir(app.clone())?));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Telefon klasörü açılamadı: {e}"))?;
+    crate::paths::ensure_allowed(app, &dir)?;
+    Ok(dir)
+}
+
 async fn send_url(State(app): State<AppHandle>, headers: HeaderMap, Json(body): Json<UrlBody>) -> Response {
     let device = match authorize(&app, &headers) {
         Ok(d) => d,
@@ -855,10 +923,23 @@ async fn send_url(State(app): State<AppHandle>, headers: HeaderMap, Json(body): 
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    let job_id = match format {
+    // Format seçilmediyse bile bilinen medya sitesi ya da HTML yanıtı yt-dlp'ye
+    // gider. Turbo motoruna yalnızca gerçek dosya linki düşer; böylece bir
+    // YouTube linki sayfa HTML'i olarak kaydedilemez.
+    let content_type = match format {
+        Some(_) => None,
+        None if is_known_media_host(&url) => None,
+        None => crate::turbo_download::turbo_probe_url(url.clone(), None)
+            .await
+            .ok()
+            .and_then(|probe| probe.content_type),
+    };
+    let is_media = link_is_media(&url, format, content_type.as_deref());
+
+    let job_id = if is_media {
         // Format seçildiyse bu bir medya linkidir: mevcut yt-dlp kuyruğu.
-        Some(fmt) => {
-            let (kind, quality) = match fmt {
+        let (kind, quality) = match format {
+            Some(fmt) => match fmt {
                 "auto" => ("video", "best"),
                 "audio" => ("audio", "best"),
                 "360" | "480" | "720" | "1080" | "1440" | "2160" => ("video", fmt),
@@ -868,17 +949,20 @@ async fn send_url(State(app): State<AppHandle>, headers: HeaderMap, Json(body): 
                         &format!("Geçersiz format: {other}"),
                     )
                 }
-            };
-            match start_media_job(&app, url, kind.to_string(), quality.to_string(), source).await {
-                Ok(id) => id,
-                Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e),
-            }
+            },
+            // Format seçilmedi: bilinen medya sitesi ya da HTML sayfa.
+            None => ("video", "best"),
+        };
+        match start_media_job(&app, url, kind.to_string(), quality.to_string(), source).await {
+            Ok(id) => id,
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e),
         }
-        // Format yok: düz dosya — mevcut turbo motoru (yeni motor yazılmaz).
-        None => match start_file_job(&app, url, source).await {
+    } else {
+        // Düz dosya — mevcut turbo motoru (yeni motor yazılmaz).
+        match start_file_job(&app, url, source).await {
             Ok(id) => id,
             Err(e) => return err(StatusCode::BAD_GATEWAY, &e),
-        },
+        }
     };
     (StatusCode::ACCEPTED, Json(json!({ "jobId": job_id }))).into_response()
 }
@@ -891,7 +975,16 @@ async fn start_file_job(
     let probe = crate::turbo_download::turbo_probe_url(url.clone(), None)
         .await
         .ok();
-    let dir = PathBuf::from(crate::settings::get_download_dir(app.clone())?);
+    // Son kapı: HTML yanıtı telefon akışında dosya olarak yazılmaz.
+    if probe
+        .as_ref()
+        .and_then(|p| p.content_type.as_deref())
+        .map(crate::turbo_download::is_html_content_type)
+        .unwrap_or(false)
+    {
+        return Err("Bu bağlantı bir web sayfası; dosya olarak kaydedilmedi.".to_string());
+    }
+    let dir = phone_dir(app)?;
     let raw_name = probe
         .as_ref()
         .map(|p| p.filename.clone())
@@ -930,6 +1023,8 @@ async fn start_file_job(
             "destination_path": target.to_string_lossy(),
             "file_size": file_size,
             "threads": settings.default_connections,
+            // Sayfa HTML'i hedef dosyaya yazılmaz (telefon akışı).
+            "reject_html": true,
         }),
     )
     .await
@@ -953,7 +1048,7 @@ async fn start_media_job(
     quality: String,
     source: String,
 ) -> Result<String, String> {
-    let dir = crate::settings::get_download_dir(app.clone())?;
+    let dir = phone_dir(app)?;
     let path_part = url.split(['?', '#']).next().unwrap_or("");
     let guess = safe_upload_name(
         path_part
@@ -968,7 +1063,7 @@ async fn start_media_job(
             id: job_id.clone(),
             url: url.clone(),
             filename: guess,
-            destination_path: dir,
+            destination_path: dir.to_string_lossy().to_string(),
             file_size: 0,
             downloaded_size: 0,
             status: "active".to_string(),
@@ -986,6 +1081,9 @@ async fn start_media_job(
             "url": url,
             "kind": kind,
             "quality": quality,
+            // Telefon kaynaklı her iş Telefon/ altına iner; PC içi indirmeler
+            // subfolder göndermediği için kökte kalır.
+            "subfolder": PHONE_FOLDER,
         });
         match crate::download::download_media(handle.clone(), payload).await {
             Ok(path) if path != "done" => {
@@ -1040,15 +1138,16 @@ async fn formats(
 
     // Düz dosya mı, HTML sayfası mı? Yalnız sayfa linklerinde format kavramı
     // vardır; doğrudan dosya bağlantısı turbo motoruna gider (format yok).
-    let probe = crate::turbo_download::turbo_probe_url(url.clone(), None).await;
-    let is_html = probe
-        .as_ref()
-        .ok()
-        .and_then(|p| p.content_type.as_deref())
-        .map(|ct| {
-            let ct = ct.to_ascii_lowercase();
-            ct.starts_with("text/html") || ct.starts_with("application/xhtml")
-        });
+    // Bilinen medya sitesinde içerik türüne bakılmaz: formatları yt-dlp verir.
+    let is_html = if is_known_media_host(&url) {
+        Some(true)
+    } else {
+        crate::turbo_download::turbo_probe_url(url.clone(), None)
+            .await
+            .ok()
+            .and_then(|p| p.content_type)
+            .map(|ct| crate::turbo_download::is_html_content_type(&ct))
+    };
     if is_html == Some(false) {
         return Json(json!([])).into_response();
     }
@@ -1828,5 +1927,67 @@ mod tests {
         let svg = qr_svg("http://192.168.1.20:48120/pair#12345678").unwrap();
         assert!(svg.starts_with("<svg"));
         assert!(svg.contains("viewBox="));
+    }
+
+    // --- link sınıflandırması ve hedef klasör -----------------------------
+
+    #[test]
+    fn known_media_sites_go_to_ytdlp_even_without_format() {
+        for url in [
+            "https://youtu.be/pPv0KjInfWU?si=BIIVe17YGweHbqXU",
+            "https://www.youtube.com/watch?v=pPv0KjInfWU",
+            "https://m.youtube.com/shorts/pPv0KjInfWU",
+            "https://www.instagram.com/reel/abc123/",
+            "https://x.com/serhat/status/1",
+            "https://www.tiktok.com/@serhat/video/1",
+        ] {
+            assert!(is_known_media_host(url), "{url} medya sitesi sayılmalı");
+            assert!(link_is_media(url, None, None), "{url} yt-dlp'ye gitmeli");
+            // İçerik türü eksik ya da yanlış olsa da karar değişmez.
+            assert!(link_is_media(url, None, Some("video/mp4")));
+        }
+    }
+
+    #[test]
+    fn lookalike_hosts_are_not_known_media() {
+        assert!(!is_known_media_host("https://notyoutube.com/watch?v=1"));
+        assert!(!is_known_media_host("https://youtube.com.evil.example/watch?v=1"));
+        assert!(!is_known_media_host("https://example.com/youtube.com"));
+    }
+
+    #[test]
+    fn html_response_never_takes_the_file_engine() {
+        assert!(link_is_media(
+            "https://example.com/page",
+            None,
+            Some("text/html; charset=utf-8")
+        ));
+        assert!(link_is_media(
+            "https://example.com/page",
+            None,
+            Some("application/xhtml+xml")
+        ));
+        // Aynı adres dosya içerik türüyle turbo motorunda kalır.
+        assert!(!link_is_media(
+            "https://example.com/file.zip",
+            None,
+            Some("application/zip")
+        ));
+        // Probu başarısız olsa bile format seçimi medya demektir.
+        assert!(link_is_media(
+            "https://example.com/file.bin",
+            Some("auto"),
+            Some("application/zip")
+        ));
+    }
+
+    #[test]
+    fn phone_target_folder_is_telefon() {
+        let root = Path::new("C:\\Users\\ornek\\Downloads\\JointVault");
+        assert_eq!(
+            phone_target(root),
+            root.join("Telefon"),
+            "telefon işlerinin hedefi Telefon/ olmalı"
+        );
     }
 }

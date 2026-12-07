@@ -452,6 +452,12 @@ fn extract_filename_from_url(url_str: &str) -> String {
     "downloaded_file".to_string()
 }
 
+/// HTML sayfa yanıtı mı? Telefon akışında sayfa HTML'i dosya olarak yazılmaz.
+pub(crate) fn is_html_content_type(content_type: &str) -> bool {
+    let ct = content_type.trim().to_ascii_lowercase();
+    ct.starts_with("text/html") || ct.starts_with("application/xhtml")
+}
+
 /// Adın sonunda uzantı yoksa Content-Type'tan ekler; uzantı zaten varsa,
 /// tür bilinmiyorsa ya da tip söylemeyen türde (`octet-stream`) adı dokunulmaz
 /// bırakır. `probe` bunu çağırır: uzantısız URL'ler (`cdn.site/foto/abc123`)
@@ -826,6 +832,11 @@ pub async fn turbo_start_download(app: AppHandle, payload: Value) -> Result<(), 
         .unwrap_or(8)
         .clamp(1, 32) as usize;
     let headers = RequestHeaders::from_value(payload.get("headers"));
+    // Telefon akışı: sunucu HTML sayfa döndürürse dosya yazılmaz.
+    let reject_html = payload
+        .get("reject_html")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
 
     let trimmed = url.trim();
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
@@ -852,6 +863,7 @@ pub async fn turbo_start_download(app: AppHandle, payload: Value) -> Result<(), 
             file_size,
             threads,
             headers,
+            reject_html,
             ctrl,
         )
         .await
@@ -890,10 +902,13 @@ struct SegCtx {
     segments: Arc<Mutex<Vec<Segment>>>,
     ctrl: Arc<JobController>,
     can_split: bool,
+    /// Telefon akışı: HTML yanıtı dosya olarak yazılmaz.
+    reject_html: bool,
     /// İlk hata buraya yazılır; `run` sonunda okunur. Global DEĞİL: her iş
     /// kendi hatasını taşır, aksi hâlde eşzamanlı indirmeler birbirinin
-    /// hatasını okur.
-    error: Mutex<Option<String>>,
+    /// hatasını okur. İlerleme döngüsü de bu bayrağı izler: hata varken
+    /// döngü sonsuza kadar dönmez.
+    error: Arc<Mutex<Option<String>>>,
 }
 
 impl SegCtx {
@@ -1021,6 +1036,20 @@ async fn download_one_segment(ctx: &SegCtx, seg_idx: usize) -> Result<(), SegErr
             .open(&path)
             .map_err(|e| SegErr::Fatal(format!("{PERMANENT_MARK}Part dosyası açılamadı: {e}")))?;
         written = 0;
+    }
+
+    // Telefon akışı: gövde HTML sayfasıysa hedef dosyaya hiç yazılmaz.
+    if ctx.reject_html
+        && resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(is_html_content_type)
+            .unwrap_or(false)
+    {
+        return Err(SegErr::Fatal(format!(
+            "{PERMANENT_MARK}Sunucu bir web sayfası döndürdü; dosya olarak kaydedilmedi."
+        )));
     }
 
     while let Some(chunk) = resp
@@ -1158,6 +1187,7 @@ async fn run_turbo_download(
     requested_size: u64,
     mut threads: usize,
     headers: RequestHeaders,
+    reject_html: bool,
     ctrl: Arc<JobController>,
 ) -> Result<(), String> {
     let dest_path = PathBuf::from(&dest_path_str);
@@ -1253,6 +1283,8 @@ async fn run_turbo_download(
     };
 
     // İlerleme döngüsü.
+    let error_state: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let error_progress = error_state.clone();
     let rep_progress = rep.clone();
     let job_progress = job_id.clone();
     let pool_progress = segments_state.clone();
@@ -1366,6 +1398,15 @@ async fn run_turbo_download(
             if all_done || is_paused {
                 break;
             }
+            // Bir işçi kalıcı hata yazdıysa döngü burada biter; hata main
+            // gövdede `take_error` ile raporlanır.
+            if error_progress
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+            {
+                break;
+            }
         }
     });
 
@@ -1382,7 +1423,8 @@ async fn run_turbo_download(
         segments: segments_state.clone(),
         ctrl: ctrl.clone(),
         can_split,
-        error: Mutex::new(None),
+        reject_html,
+        error: error_state,
     });
 
     let mut tasks = Vec::with_capacity(worker_count);
@@ -1863,6 +1905,10 @@ mod tests {
     /// çeyreği yavaş servis edilir: bir bağlantının boşa çıkıp *en büyük parçayı
     /// ikiye bölmesi* (IDM'nin dinamik parçalaması) tam olarak bu durumda olur.
     fn spawn_range_server(body: Vec<u8>, tail_delay_ms: u64) -> TestServer {
+        spawn_server(body, tail_delay_ms, "application/octet-stream")
+    }
+
+    fn spawn_server(body: Vec<u8>, tail_delay_ms: u64, content_type: &'static str) -> TestServer {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = listener.local_addr().expect("addr");
         let total = body.len();
@@ -1875,7 +1921,9 @@ mod tests {
                 let Ok(stream) = stream else { break };
                 let body = body.clone();
                 let served = served_srv.clone();
-                std::thread::spawn(move || handle_conn(stream, &body, total, tail_delay_ms, &served));
+                std::thread::spawn(move || {
+                    handle_conn(stream, &body, total, tail_delay_ms, content_type, &served)
+                });
             }
         });
 
@@ -1890,6 +1938,7 @@ mod tests {
         body: &[u8],
         total: usize,
         tail_delay_ms: u64,
+        content_type: &'static str,
         served: &AtomicUsize,
     ) {
         let mut buf = [0u8; 16 * 1024];
@@ -1918,11 +1967,11 @@ mod tests {
 
         let head_out = if has_range {
             format!(
-                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{total}\r\nContent-Length: {len}\r\nAccept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{total}\r\nContent-Length: {len}\r\nAccept-Ranges: bytes\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n"
             )
         } else {
             format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nAccept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nAccept-Ranges: bytes\r\nContent-Type: {content_type}\r\nConnection: close\r\n\r\n"
             )
         };
         if stream.write_all(head_out.as_bytes()).is_err() {
@@ -2003,6 +2052,7 @@ mod tests {
             0,
             4,
             RequestHeaders::default(),
+            false,
             new_ctrl(),
         ))
         .expect("indirme tamamlanmalı");
@@ -2049,6 +2099,7 @@ mod tests {
                 0,
                 4,
                 RequestHeaders::default(),
+                false,
                 ctrl,
             )
             .await;
@@ -2074,6 +2125,7 @@ mod tests {
             0,
             4,
             RequestHeaders::default(),
+            false,
             new_ctrl(),
         ))
         .expect("devam tamamlanmalı");
@@ -2085,6 +2137,42 @@ mod tests {
             resumed < body.len(),
             "devam ederken baştan indirmemeli (inen {resumed}, toplam {})",
             body.len()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Telefon akışı: sunucu HTML sayfa döndürüyorsa hedef dosya yazılmaz.
+    /// Kullanıcı hatası: YouTube linki `pPv0KjInfWU.html` olarak inmişti.
+    #[test]
+    fn phone_flow_never_writes_html_page_as_file() {
+        reset_runtime_state();
+        set_runtime_limits(0, 8);
+        let body = b"<!doctype html><html><title>YouTube</title></html>".to_vec();
+        let server = spawn_server(body, 0, "text/html; charset=utf-8");
+        let dir = tmp_dir("html-reject");
+        let dest = dir.join("pPv0KjInfWU.html").to_string_lossy().to_string();
+
+        let err = block_on(run_turbo_download(
+            Reporter::silent(),
+            "html".into(),
+            server.url.clone(),
+            "pPv0KjInfWU.html".into(),
+            dest.clone(),
+            0,
+            2,
+            RequestHeaders::default(),
+            true,
+            new_ctrl(),
+        ))
+        .expect_err("HTML yanıtı kalıcı hata vermeli");
+
+        assert!(
+            err.contains("web sayfası"),
+            "hata anlaşılır olmalı: {err}"
+        );
+        assert!(
+            !Path::new(&dest).exists(),
+            "HTML hedef dosyaya yazılmamalı"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

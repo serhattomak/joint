@@ -9,8 +9,9 @@
  *      rotalarına giremez.
  *   5. Dosya yüklemesi akışla diske yazılır; ad çakışmasında (2) alır.
  *   6. Transfer listesinde görünür; tamamlanan dosya Range ile indirilebilir.
- *   7. Düz dosya linki (yerel HTTP fixture, dış ağ YOK) kuyruğa girer, iner.
- *   8. Cihaz iptali sonrası eski token 401 döner.
+ *   7. Düz dosya linki (yerel HTTP fixture, dış ağ YOK) Telefon/ altına iner.
+ *   8. HTML sayfası linki turbo'ya düşmez; sayfa dosyası yazılmaz.
+ *   9. Cihaz iptali sonrası eski token 401 döner.
  *
  *   npm run verify:phone            # uygulama CDP ile açıkken
  */
@@ -219,6 +220,14 @@ const main = async () => {
       `HTTP ${state.status}`,
     );
 
+    const pageRes = await fetch(`${BRIDGE}/`);
+    const pageText = pageRes.ok ? await pageRes.text() : '';
+    report(
+      'telefon sayfası format listesini gönderiyor (YouTube → yt-dlp)',
+      /function fillFormats\(list\)\s*\{[\s\S]{0,200}?formatList\s*=\s*list;/.test(pageText),
+      `HTTP ${pageRes.status}`,
+    );
+
     const bridgeToken = existsSync(join(APPDATA, 'bridge_token'))
       ? readFileSync(join(APPDATA, 'bridge_token'), 'utf8').trim()
       : '';
@@ -392,12 +401,79 @@ const main = async () => {
         );
 
         // Diskteki kopyayı da temizle (dosya adı probe'dan gelir).
+        // Telefon kaynaklı link indirmeleri artık Telefon/ altına iner.
+        for (const name of readdirSync(phoneDir)) {
+          if (name.startsWith('jv-verify-link-')) createdFiles.push(join(phoneDir, name));
+        }
         for (const name of readdirSync(downloadRoot)) {
           if (name.startsWith('jv-verify-link-')) createdFiles.push(join(downloadRoot, name));
         }
+        report(
+          'düz dosya linki Telefon/ altına indi',
+          readdirSync(phoneDir).some((name) => name.startsWith('jv-verify-link-')),
+          phoneDir,
+        );
       }
     } finally {
       server.close();
+    }
+
+    /* --- 7b) HTML sayfası: dosya olarak kaydedilmez ------------------- */
+    const pageHtml = Buffer.from('<!doctype html><html><title>JointVault test</title></html>');
+    const pageServer = createServer((req, res) => {
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-length': String(pageHtml.length),
+      });
+      res.end(req.method === 'HEAD' ? undefined : pageHtml);
+    });
+    await new Promise((resolve) => pageServer.listen(0, '127.0.0.1', resolve));
+    const pageName = `jv-verify-page-${Date.now()}`;
+    const pageUrl = `http://127.0.0.1:${pageServer.address().port}/${pageName}.html`;
+    try {
+      const htmlFormats = await fetch(
+        `${BRIDGE}/phone/formats?url=${encodeURIComponent(pageUrl)}`,
+        { headers: headers(token) },
+      );
+      const htmlList = htmlFormats.ok ? await htmlFormats.json() : null;
+      report(
+        'HTML sayfası düz dosya sayılmaz (format listesi boş değil)',
+        htmlFormats.status !== 200 || (Array.isArray(htmlList) && htmlList.length > 0),
+        `HTTP ${htmlFormats.status}`,
+      );
+
+      const htmlSend = await fetch(`${BRIDGE}/phone/url`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers(token) },
+        body: JSON.stringify({ url: pageUrl }),
+      });
+      const htmlJob = htmlSend.ok ? await htmlSend.json() : null;
+      report(
+        'HTML linki yt-dlp yoluna alındı (turbo değil)',
+        htmlSend.status === 202 && Boolean(htmlJob?.jobId),
+        `HTTP ${htmlSend.status}`,
+      );
+
+      // İş biter (yt-dlp sayfayı çözemez → hata) ama HTML dosyası yazılmaz.
+      const htmlDeadline = Date.now() + 30_000;
+      while (Date.now() < htmlDeadline) {
+        const res = await fetch(`${BRIDGE}/phone/transfers`, { headers: headers(token) });
+        const rows = res.ok ? await res.json() : [];
+        const row = rows.find((t) => t.id === htmlJob?.jobId);
+        if (row && (row.status === 'completed' || row.status === 'error')) break;
+        await sleep(500);
+      }
+      const htmlFiles = readdirSync(phoneDir, { withFileTypes: true })
+        .filter((e) => e.isFile() && e.name.startsWith(pageName))
+        .map((e) => e.name);
+      for (const name of htmlFiles) createdFiles.push(join(phoneDir, name));
+      report(
+        'HTML yanıtı dosya olarak kaydedilmedi',
+        htmlFiles.length === 0,
+        htmlFiles.join(', ') || 'dosya yok',
+      );
+    } finally {
+      pageServer.close();
     }
 
     /* --- 8) Cihaz iptali ----------------------------------------------- */

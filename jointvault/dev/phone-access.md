@@ -97,6 +97,8 @@ Cihaz token'ları düz metin saklanmaz: `phone_devices.json` içinde yalnız
 ## Yükleme davranışı
 
 - Hedef: `<indirme klasörü>/Telefon/`. Yol `paths.rs` izinli kök kapısından geçer.
+  Link indirmeleri de (düz dosya ve medya) aynı klasöre iner; PC içi indirmeler
+  kökte kalır.
 - Gövde belleğe alınmaz; parça parça (`stream-to-disk`) yazılır. Önce
   `<ad>.jv-part` dosyası oluşturulur, bitince asıl ada taşınır; yarıda kalan
   yükleme parça dosyasını bırakmaz.
@@ -110,6 +112,9 @@ Cihaz token'ları düz metin saklanmaz: `phone_devices.json` içinde yalnız
 
 - Yeni indirme motoru yoktur: düz dosya `turbo_start_download`'a, medya
   `download_media` (yt-dlp) kuyruğuna gider.
+- Bilinen medya siteleri (YouTube, Instagram, TikTok, X vb.) ve HTML yanıtı
+  veren linkler içerik türüne bakılmadan yt-dlp'ye gider; sayfa HTML'i hiçbir
+  koşulda dosya olarak kaydedilmez.
 - Telefon kaynaklı transferde ana pencere öne gelir (`tray::raise_main_window`).
 - İlerleme `turbo-download-progress` / `download-progress` olaylarından okunur ve
   telefonun gördüğü satır canlı tutulur; bitişte `downloads` satırı güncellenir.
