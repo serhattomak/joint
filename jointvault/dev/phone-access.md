@@ -51,12 +51,21 @@ indirmeleri görmesini sağlar. Sunucu yeni değildir: mevcut axum köprüsü
 Sayfa Türkçedir, sistem temasını izler, 360px'ten itibaren mobil önceliklidir,
 dokunma hedefleri ≥44px'tir.
 
-- Eşleşme kodu QR'den ya da elle girilir; cihaz adı sorulur.
+- Eşleşme kodu QR'den ya da elle girilir; cihaz adı sorulur. `/pair#<kod>`
+  adresinde eşleşme kendiliğinden başlar; hash yoksa form gösterilir.
+- Üç sekme: **Gönder · Kütüphane · Transferler**. Cihaz token'ı yokken sekmeler kilitlidir.
 - **Gönder › Bağlantı:** link yapıştırılır, formatlar otomatik gelir. Varsayılan
   "En iyi kalite (otomatik)". Düz dosya linkinde format kavramı yoktur.
 - **Gönder › Dosya:** çoklu seçim, sıralı yükleme, dosya başına yüzde ve iptal.
-- **Transferler:** PC'deki tüm indirmeler, 2 sn'de bir tazelenir; tamamlanan dosya
-  "Telefona indir" ile alınır.
+  Yükleme parçalıdır; kopmada HEAD ile kaldığı yerden sürer. Koleksiyon seçimi
+  arşiv kaydına işlenir.
+- **Kütüphane:** arama, tür/kategori/koleksiyon filtreleri, kapak ızgarası,
+  sonsuz kaydırma. Detayda video/ses oynatıcı (Range) ve görsel görüntüleyici vardır;
+  "Telefona indir" akışı başlatır.
+- **Transferler:** Tümü / Süren / Tamamlanan filtresi; tamamlanan dosya "Telefona
+  indir" ile alınır.
+- PC'ye ulaşılamazsa üstte bant çıkar ve durum 5 saniyede bir yeniden denenir;
+  çevrimdışıyken ağ eylemleri pasiftir.
 
 Cihaz token'ı telefonun `localStorage`'ında tutulur. PC'den cihaz iptal edilirse
 sonraki istek 401 alır ve sayfa "yeniden eşleştirin" der.
@@ -153,3 +162,95 @@ npm run verify:phone-ui     # Ayarlar/QR/cihaz/indirme etiketi arayüz sondası
 yükler, çakışmayı, transfer listesini, Range indirmeyi, yerel fixture ile düz
 dosya linkini ve cihaz iptalini ölçer; sonunda ayarları ve test dosyalarını geri
 alır.
+
+## v2 backend (kütüphane + kararlı adres + resume)
+
+v1 sözleşmesi yukarıda aynen geçerlidir; aşağıdakiler eklenmiştir.
+
+### Kararlı adres (mDNS)
+
+- Telefon erişimi açıkken LAN'da **`jointvault.local`** yayınlanır (mdns-sd;
+  ikinci port yok, aynı `48120`).
+- Host kapısı `jointvault.local:48120`'yi **yalnız erişim açıkken** kabul eder;
+  yabancı adlar reddedilir (DNS-rebinding koruması korunur).
+- `phone_access_pair_info().url` yayın açıksa mDNS adını, kurulamadıysa LAN IP'sini
+  kullanır. QR biçimi değişmez: `http://<adres>:48120/pair#<8 hane>`.
+- `phone_access_status()` ek alanları: `mdnsHost` (yayın açıksa ad) ve
+  `mdnsError` (yayın kurulamadıysa Türkçe neden). `phone_access_pair_info()`
+  ek olarak `mdns: bool` döner.
+
+### Yeni Tauri komutları
+
+| Komut | Döner |
+|---|---|
+| `phone_access_pair_status()` | `{codeActive, expiresAt?, lastPairedDevice?}` — kod üretmez; masaüstü canlı tazeler |
+| `phone_access_rename_device(deviceId, name)` | `{id, name, createdAt, lastSeenAt}` |
+
+Eşleşme tüketilince (kod kullanılınca) `codeActive` false'a düşer.
+
+### Kütüphane uçları (cihaz token'ı)
+
+| Uç | Sorgu | Döner |
+|---|---|---|
+| `GET /phone/taxonomy` | — | `{categories:[{id,name,parentId,count}], collections:[{id,name,count}]}`; sayılar alt ağacı kapsar |
+| `GET /phone/library` | `q`, `type`, `categoryId`, `collectionId`, `offset`, `limit` | yerel dosyası olan kayıtlar: `[{id,title,kind,size,duration,thumbUrl,streamUrl,createdAt}]` |
+| `GET /phone/library/:id` | — | detay: mevcut alanlar + `kind,size,extension,fileName,localPath,source,categories,thumbUrl,streamUrl` |
+| `GET /phone/thumb/:id` | — | küçük görsel; yoksa ffmpeg ile üretilir ve `<app data>/phone_thumbs/<sha256(id)>.jpg` önbelleğine yazılır; video için üretilemezse 404 (görselde orijinal servis edilir) |
+| `GET /phone/media/:id` | `Range` | video/ses/görsel akışı (200/206), dosya belleğe alınmaz |
+
+`thumb`, `media` ve `file` uçları, tarayıcı medya öğelerinin istek başlığına Bearer
+ekleyememesi yüzünden **`?token=<cihaz token>`** sorgusunu da kabul eder (yalnız GET;
+başlık varsa o kazanır). Host ve Origin kapıları değişmez.
+
+`type`: `video` · `audio` · `image` · `other` (dosya uzantısından). `limit`
+varsayılan 48, en fazla 100. Kategori filtresi alt ağacı kapsar. `q` başlık,
+URL, not, kaynak ve platform üzerinde Türkçe katlamalı arar.
+
+### Parçalı (resume) yükleme
+
+| Uç | Gövde / sorgu | Döner |
+|---|---|---|
+| `POST /phone/upload/init` | `{filename, size, collectionId?}` | `{uploadId}` (201 değil, 200) |
+| `PUT /phone/upload/:uploadId?offset=N` | parça gövdesi (en fazla 8 MB) | `{received}` |
+| `HEAD /phone/upload/:uploadId` | — | `{received,size}` + `x-upload-received` / `x-upload-size` başlıkları |
+| `POST /phone/upload/:uploadId/complete` | — | `{id, itemId}` |
+
+- Offset sıralı olmalı: `offset != received` → **409** (`{error, received}`).
+- Toplam boyut 32 GB'ı, tek parça 8 MB'ı aşamaz; disk alanı önceden kontrol edilir.
+- Dosya `<ad>.jv-part` altında birikir; complete'te asıl ada taşınır. Ad çakışması
+  v1 kuralıyla aynıdır (`ad (2).uzantı`).
+- Oturumlar bellekte; 24 saat dokunulmayan parçalar silinir. Uygulama açılışında
+  `Telefon/` altında 24 saatten eski artık `.jv-part` dosyaları temizlenir
+  (oturumlar kalıcı değil; süren bir yükleme kesilmez).
+- Eski `POST /phone/upload` (multipart) aynen çalışır; iki yol da aynı arşiv
+  kaydını üretir. Multipart'ta opsiyonel `collectionId` metin alanı dosyalardan
+  **önce** gelmelidir.
+
+### Arşiv kaydı
+
+Yükleme tamamlanınca `items` tablosuna kayıt düşer:
+
+- `url = telefon://dosya/<içerik sha256>`, `local_path = dosya yolu`,
+  `download_status = 'done'`, `platform = 'other'`, `source = 'telefon:<cihaz adı>'`,
+  `title` = uzantısız dosya adı, `search_text` = Türkçe katlamalı arama metni.
+- Aynı içerik ikinci kez yüklenirse **yeni kayıt açılmaz**; var olan `itemId`
+  döner (fiziksel dosya yine yazılır, ad çakışması kuralı korunur).
+- `collectionId` geçerliyse (`collections` tablosunda varsa) kayıt koleksiyona bağlanır.
+- Video/görsel için küçük görsel arka planda üretilir (madde 3'teki önbellek).
+- `downloads` satırı v1'deki gibi `source = telefon:<cihaz>` ile ayrıca düşer;
+  İndirme Yöneticisi davranışı değişmez. PC içi indirmelerde hiçbir davranış değişmez.
+
+### Şema
+
+- Göç **12**: `items.source TEXT NULL`. Yeni arşivlerde `schema.sql` de taşır.
+  Başka tablo/kolon değişikliği yok.
+
+### Bilinen sınırlar (v2)
+
+- `duration` şimdilik `null`: süre ölçümü her liste isteğinde ffprobe çalıştırmayı
+  gerektirir; ölçüm önbelleği olmadan yapılmadı.
+- Kütüphane yalnız **yerel dosyası olan** kayıtları listeler (indirilmemiş linkler
+  akışa uygun değildir).
+- Aynı içerik eşzamanlı iki yüklemede tekilleştirme yarışı olabilir (tekil indeks yok).
+- İçerik özeti yükleme bitince dosya bir kez okunarak hesaplanır (büyük dosyada
+  fazladan bir disk okuması).

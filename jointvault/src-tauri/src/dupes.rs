@@ -41,7 +41,7 @@ pub async fn scan_files(paths: Vec<String>) -> Result<Vec<DupGroup>, String> {
     Ok(groups)
 }
 
-fn hash_file(path: &str) -> Result<String, String> {
+pub(crate) fn hash_file(path: &str) -> Result<String, String> {
     let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut h = Sha256::new();
     let mut buf = [0u8; 1024 * 1024];

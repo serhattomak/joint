@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS items (
   download_status TEXT NOT NULL DEFAULT 'none',
   download_error TEXT NULL,
   converted_path TEXT NULL,
+  -- Kaynak: telefon erişiminden arşivlenenler 'telefon:<cihaz adı>'; NULL diğer.
+  source TEXT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );

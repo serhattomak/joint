@@ -7,6 +7,10 @@ export interface PhoneAccessStatus {
   enabled: boolean;
   lanUrl?: string;
   deviceCount: number;
+  /** mDNS yayını açıksa `jointvault.local`; kapalıysa null. */
+  mdnsHost?: string | null;
+  /** Yayın kurulamadıysa Türkçe neden. */
+  mdnsError?: string | null;
 }
 
 export interface PhonePairInfo {
@@ -14,6 +18,28 @@ export interface PhonePairInfo {
   code: string;
   expiresAt: number;
   qrSvg: string;
+  /** Adres mDNS adı mı (true) yoksa LAN IP yedeği mi (false)? */
+  mdns?: boolean;
+}
+
+export interface PhonePairStatus {
+  codeActive: boolean;
+  expiresAt?: number | null;
+  lastPairedDevice?: PhoneDevice | null;
+}
+
+export type PhonePairPhase = 'pending' | 'active' | 'paired' | 'expired' | 'invalid';
+
+export interface PhonePairAddress {
+  kind: 'mdns' | 'lan';
+  label: string;
+  url: string;
+}
+
+export interface PhonePairAddresses {
+  primary: PhonePairAddress;
+  secondary: PhonePairAddress | null;
+  mdnsError: string | null;
 }
 
 export interface PhoneDevice {
@@ -47,6 +73,95 @@ export function remainingMs(expiresAt: number, now: number): number {
 
 export function isPairExpired(expiresAt: number, now: number): boolean {
   return remainingMs(expiresAt, now) <= 0;
+}
+
+/** Kodun gerçek son geçerlilik anı: canlı durum aktifse onun süresi kazanır. */
+export function pairExpiresAt(
+  pair: PhonePairInfo | null,
+  status: PhonePairStatus | null,
+): number | null {
+  if (!pair) return null;
+  return status?.codeActive && status.expiresAt ? status.expiresAt : pair.expiresAt;
+}
+
+const PAIR_CODE_TTL_MS = 2 * 60_000;
+/** Saat farkı için tolerans: eşleşme koddan hemen sonra yazılır. */
+const PAIR_CLOCK_SLACK_MS = 5_000;
+
+/**
+ * Kod tüketildiyse hangi cihazın eşleştiğini söyler. `lastPairedDevice`
+ * yalnız bu kodun ömründe oluşturulduysa bu koda aittir; eski cihazlar
+ * "Eşleşti" durumunu yanlışlıkla canlandırmaz.
+ */
+export function pairedDeviceFor(
+  pair: PhonePairInfo | null,
+  status: PhonePairStatus | null,
+): PhoneDevice | null {
+  if (!pair || !status || status.codeActive) return null;
+  const device = status.lastPairedDevice;
+  if (!device) return null;
+  const issuedAt = pair.expiresAt - PAIR_CODE_TTL_MS;
+  return device.createdAt >= issuedAt - PAIR_CLOCK_SLACK_MS ? device : null;
+}
+
+/** Eşleşme panelinin durumu; tüketim, süre dolması ve yanlış denemeden ayrılır. */
+export function pairPhase(
+  pair: PhonePairInfo | null,
+  status: PhonePairStatus | null,
+  now: number,
+): PhonePairPhase {
+  if (!pair) return 'pending';
+  const expiresAt = pairExpiresAt(pair, status) ?? pair.expiresAt;
+  if (status?.codeActive && !isPairExpired(expiresAt, now)) return 'active';
+  if (status && !status.codeActive) {
+    if (pairedDeviceFor(pair, status)) return 'paired';
+    return isPairExpired(expiresAt, now) ? 'expired' : 'invalid';
+  }
+  return isPairExpired(expiresAt, now) ? 'expired' : 'active';
+}
+
+function pairUrl(base: string | null | undefined, code: string): string | null {
+  if (!base) return null;
+  return `${base.replace(/\/+$/, '')}/pair#${code}`;
+}
+
+/**
+ * Adres bloğu: mDNS birincil, LAN IP ikincil. QR hâlâ `pair.url` ile
+ * çizilir; burada yalnız gösterilen/kopyalanan adresler türetilir.
+ */
+export function phonePairAddresses(
+  status: PhoneAccessStatus | null,
+  pair: PhonePairInfo | null,
+): PhonePairAddresses | null {
+  if (!pair) return null;
+  const lanUrl = pairUrl(status?.lanUrl, pair.code);
+  const mdnsUrl = pairUrl(
+    status?.mdnsHost ? `http://${status.mdnsHost}:48120` : null,
+    pair.code,
+  );
+  const mdnsPrimary = pair.mdns === true;
+  const primary: PhonePairAddress =
+    mdnsPrimary && (mdnsUrl || pair.url)
+      ? {
+          kind: 'mdns',
+          label: 'Kararlı adres (mDNS)',
+          url: mdnsUrl ?? pair.url,
+        }
+      : {
+          kind: 'lan',
+          label: 'Yerel ağ adresi (IP)',
+          url: lanUrl ?? pair.url,
+        };
+  const alternate = primary.kind === 'mdns' ? lanUrl : mdnsUrl;
+  const secondary: PhonePairAddress | null =
+    alternate && alternate !== primary.url
+      ? {
+          kind: primary.kind === 'mdns' ? 'lan' : 'mdns',
+          label: primary.kind === 'mdns' ? 'Yerel ağ adresi (IP)' : 'Kararlı adres (mDNS)',
+          url: alternate,
+        }
+      : null;
+  return { primary, secondary, mdnsError: status?.mdnsError ?? null };
 }
 
 /** `mm:ss`; süre dolduğunda `00:00`. */

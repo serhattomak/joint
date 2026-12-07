@@ -217,9 +217,13 @@ export function DownloadsView({
       // İlk olay kuyruk→iniyor geçişini yazar (indirme başına bir kez).
       if (!markedActiveRef.current.has(e.itemId)) {
         markedActiveRef.current.add(e.itemId);
-        void setDownloadState(e.itemId, { status: 'active' }).then((updated) => {
-          setVaultItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
-        });
+        void setDownloadState(e.itemId, { status: 'active' })
+          .then((updated) => {
+            setVaultItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+          })
+          .catch(() => {
+            /* Kayıt dışarıdan silinmiş olabilir; ilerleme satırı zaten listede yok. */
+          });
       }
       // Listede yoksa (başka ekrandan başlatılmış) listeyi tazele.
       if (!vaultItemsRef.current.some((it) => it.id === e.itemId)) void reloadVaultItems(true);

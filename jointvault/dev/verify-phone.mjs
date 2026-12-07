@@ -18,7 +18,7 @@
 import { execSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import { OUT_DIR, endProbe, ensureOutDir, waitForCdp } from './lib/browser.mjs';
 
@@ -133,6 +133,7 @@ const main = async () => {
   }
   const originallyEnabled = Boolean(before.value?.enabled);
   const createdFiles = [];
+  const createdThumbs = [];
 
   try {
     /* --- 1) Kapalıyken: eşleşme yok, köprü loopback'te ------------------ */
@@ -171,6 +172,12 @@ const main = async () => {
       on.ok && on.value?.enabled === true && 'deviceCount' in on.value,
       JSON.stringify(on.value ?? on.error).slice(0, 100),
     );
+    // mDNS ya yayınlanır ya da Türkçe nedeni raporlanır; ikisi de kabul.
+    report(
+      'mDNS durumu raporlanıyor (ad veya hata)',
+      on.ok && 'mdnsHost' in on.value && 'mdnsError' in on.value,
+      on.value?.mdnsHost ?? String(on.value?.mdnsError ?? '').slice(0, 80) ?? 'yok',
+    );
 
     await bridgeReady();
 
@@ -181,11 +188,16 @@ const main = async () => {
       'QR bilgisi: url + 8 haneli kod + SVG',
       Boolean(
         infoValue &&
-          /^http:\/\/\d+\.\d+\.\d+\.\d+:48120\/pair#\d{8}$/.test(infoValue.url) &&
+          /^http:\/\/(?:jointvault\.local|\d+\.\d+\.\d+\.\d+):48120\/pair#\d{8}$/.test(infoValue.url) &&
           String(infoValue.qrSvg).startsWith('<svg') &&
           infoValue.expiresAt > Date.now() + 60_000,
       ),
       infoValue ? `${infoValue.url} · ${Math.round((infoValue.expiresAt - Date.now()) / 1000)} sn` : String(info.error),
+    );
+    report(
+      'QR adresi mDNS adı ya da IP yedeği (durum alanıyla tutarlı)',
+      infoValue?.mdns === String(infoValue?.url).includes('jointvault.local'),
+      `mdns=${infoValue?.mdns}`,
     );
 
     const code = infoValue?.code;
@@ -211,6 +223,15 @@ const main = async () => {
     const token = paired.token;
     const deviceId = paired.deviceId;
 
+    const pairStatus = await invoke('phone_access_pair_status');
+    report(
+      'eşleşme durumu tüketildi (codeActive=false, son cihaz)',
+      pairStatus.ok &&
+        pairStatus.value?.codeActive === false &&
+        pairStatus.value?.lastPairedDevice?.id === deviceId,
+      JSON.stringify(pairStatus.value ?? pairStatus.error).slice(0, 120),
+    );
+
     /* --- 4) Token kapsamı ---------------------------------------------- */
     const state = await fetch(`${BRIDGE}/phone/state`, { headers: headers(token) });
     const stateBody = state.ok ? await state.json() : null;
@@ -224,7 +245,7 @@ const main = async () => {
     const pageText = pageRes.ok ? await pageRes.text() : '';
     report(
       'telefon sayfası format listesini gönderiyor (YouTube → yt-dlp)',
-      /function fillFormats\(list\)\s*\{[\s\S]{0,200}?formatList\s*=\s*list;/.test(pageText),
+      /function fillFormats\(list\)\s*\{[\s\S]{0,200}?state\.formats\s*=\s*list;/.test(pageText),
       `HTTP ${pageRes.status}`,
     );
 
@@ -281,6 +302,243 @@ const main = async () => {
         sha(readFileSync(disk1)) === sha(payload) &&
         sha(readFileSync(disk2)) === sha(payload),
       `${file1?.filename} → ${file2?.filename}`,
+    );
+
+    /* --- 5b) Parçalı (resume) yükleme + arşiv + kütüphane --------------- */
+    const resumePayload = randomBytes(1024 * 1024 + 321);
+    const resumeName = `jv-verify-resume-${Date.now()}.bin`;
+    const initRes = await fetch(`${BRIDGE}/phone/upload/init`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers(token) },
+      body: JSON.stringify({ filename: resumeName, size: resumePayload.length }),
+    });
+    const initBody = initRes.ok ? await initRes.json() : null;
+    const uploadId = initBody?.uploadId;
+    report(
+      'parçalı yükleme oturumu açıldı',
+      initRes.status === 200 && Boolean(uploadId),
+      `HTTP ${initRes.status}`,
+    );
+
+    let resumeItemId = null;
+    if (uploadId) {
+      const putChunk = (offset, part) =>
+        fetch(`${BRIDGE}/phone/upload/${uploadId}?offset=${offset}`, {
+          method: 'PUT',
+          headers: headers(token),
+          body: part,
+        });
+      const half = Math.floor(resumePayload.length / 2);
+      const p1 = await putChunk(0, resumePayload.subarray(0, half));
+      const p1Body = p1.ok ? await p1.json() : null;
+      report(
+        'ilk parça yazıldı (received = parça boyu)',
+        p1.status === 200 && p1Body?.received === half,
+        `HTTP ${p1.status} · ${p1Body?.received ?? '?'}`,
+      );
+
+      const head = await fetch(`${BRIDGE}/phone/upload/${uploadId}`, {
+        method: 'HEAD',
+        headers: headers(token),
+      });
+      report(
+        'HEAD kalan konumu ve toplam boyu söylüyor',
+        head.status === 200 &&
+          Number(head.headers.get('x-upload-received')) === half &&
+          Number(head.headers.get('x-upload-size')) === resumePayload.length,
+        `${head.headers.get('x-upload-received')}/${head.headers.get('x-upload-size')}`,
+      );
+
+      const skipped = await putChunk(half + 10, resumePayload.subarray(half + 10, half + 20));
+      report('offset atlaması 409 ile reddedildi', skipped.status === 409, `HTTP ${skipped.status}`);
+
+      const p2 = await putChunk(half, resumePayload.subarray(half));
+      const p2Body = p2.ok ? await p2.json() : null;
+      report(
+        'ikinci parça tamamladı (received = toplam)',
+        p2.status === 200 && p2Body?.received === resumePayload.length,
+        `HTTP ${p2.status} · ${p2Body?.received ?? '?'}`,
+      );
+
+      const completeRes = await fetch(`${BRIDGE}/phone/upload/${uploadId}/complete`, {
+        method: 'POST',
+        headers: headers(token),
+      });
+      const completed = completeRes.ok ? await completeRes.json() : null;
+      resumeItemId = completed?.itemId ?? null;
+      const resumeDisk = join(phoneDir, resumeName);
+      if (existsSync(resumeDisk)) createdFiles.push(resumeDisk);
+      report(
+        'complete indirme + arşiv kimliği verdi, dosya bayt bayt aynı',
+        completeRes.status === 200 &&
+          Boolean(completed?.id) &&
+          Boolean(resumeItemId) &&
+          existsSync(resumeDisk) &&
+          sha(readFileSync(resumeDisk)) === sha(resumePayload),
+        `HTTP ${completeRes.status} · item=${resumeItemId ?? 'yok'}`,
+      );
+
+      const archiveQuery = encodeURIComponent(resumeName.replace(/\.bin$/, ''));
+      const libRes = await fetch(`${BRIDGE}/phone/library?q=${archiveQuery}`, {
+        headers: headers(token),
+      });
+      const lib = libRes.ok ? await libRes.json() : [];
+      const archived = Array.isArray(lib) ? lib.find((it) => it.id === resumeItemId) : null;
+      report(
+        'yükleme arşive kaydedildi (library q=başlık, tür/boyut/url)',
+        libRes.status === 200 &&
+          Boolean(archived) &&
+          archived.kind === 'other' &&
+          archived.size === resumePayload.length &&
+          String(archived.streamUrl).includes(resumeItemId),
+        archived ? `${archived.title} · ${archived.kind} · ${archived.size} bayt` : 'kayıt yok',
+      );
+
+      if (resumeItemId) {
+        const detailRes = await fetch(`${BRIDGE}/phone/library/${resumeItemId}`, {
+          headers: headers(token),
+        });
+        const detail = detailRes.ok ? await detailRes.json() : null;
+        report(
+          'detay dosya yolu ve uzantıyı veriyor',
+          detailRes.status === 200 &&
+            String(detail?.localPath ?? '').endsWith(resumeName) &&
+            detail?.extension === 'bin' &&
+            detail?.size === resumePayload.length,
+          String(detail?.localPath ?? detailRes.status),
+        );
+
+        const mediaRange = await fetch(`${BRIDGE}/phone/media/${resumeItemId}`, {
+          headers: { ...headers(token), range: 'bytes=0-9' },
+        });
+        const mediaPart =
+          mediaRange.status === 206 ? Buffer.from(await mediaRange.arrayBuffer()) : Buffer.alloc(0);
+        report(
+          'media Range 206 (belleğe almadan akış)',
+          mediaRange.status === 206 &&
+            mediaPart.length === 10 &&
+            mediaPart.equals(resumePayload.subarray(0, 10)) &&
+            String(mediaRange.headers.get('content-range') ?? '').startsWith('bytes 0-9/'),
+          `HTTP ${mediaRange.status} · ${mediaPart.length} bayt`,
+        );
+
+        const mediaFull = await fetch(`${BRIDGE}/phone/media/${resumeItemId}`, {
+          headers: headers(token),
+        });
+        const mediaBody = Buffer.from(await mediaFull.arrayBuffer());
+        report(
+          'media bütünü bayt bayt aynı',
+          mediaFull.status === 200 && sha(mediaBody) === sha(resumePayload),
+          `${mediaBody.length} bayt`,
+        );
+
+        const queryRange = await fetch(
+          `${BRIDGE}/phone/media/${resumeItemId}?token=${encodeURIComponent(token)}`,
+          { headers: { range: 'bytes=0-9' } },
+        );
+        const queryPart =
+          queryRange.status === 206 ? Buffer.from(await queryRange.arrayBuffer()) : Buffer.alloc(0);
+        report(
+          'medya sorgu token\'ıyla 206 (medya öğesi başlık ekleyemez)',
+          queryRange.status === 206 &&
+            queryPart.length === 10 &&
+            queryPart.equals(resumePayload.subarray(0, 10)),
+          `HTTP ${queryRange.status} · ${queryPart.length} bayt`,
+        );
+
+        const badQuery = await fetch(
+          `${BRIDGE}/phone/media/${resumeItemId}?token=yanlis-token`,
+          { headers: { range: 'bytes=0-9' } },
+        );
+        report('medya sorgu token\'ı yanlışsa 401', badQuery.status === 401, `HTTP ${badQuery.status}`);
+      }
+
+      // Aynı içerik ikinci kez: yeni arşiv kaydı açılmaz (dosya yine yazılır).
+      const dupeName = `jv-verify-dupe-${Date.now()}.bin`;
+      const dupeInit = await fetch(`${BRIDGE}/phone/upload/init`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers(token) },
+        body: JSON.stringify({ filename: dupeName, size: resumePayload.length }),
+      });
+      const dupeId = dupeInit.ok ? (await dupeInit.json()).uploadId : null;
+      if (dupeId) {
+        await fetch(`${BRIDGE}/phone/upload/${dupeId}?offset=0`, {
+          method: 'PUT',
+          headers: headers(token),
+          body: resumePayload,
+        });
+        const dupeComplete = await fetch(`${BRIDGE}/phone/upload/${dupeId}/complete`, {
+          method: 'POST',
+          headers: headers(token),
+        });
+        const dupeBody = dupeComplete.ok ? await dupeComplete.json() : null;
+        const dupeDisk = join(phoneDir, dupeName);
+        if (existsSync(dupeDisk)) createdFiles.push(dupeDisk);
+        report(
+          'aynı içerik arşivde tekilleşti (aynı itemId)',
+          dupeComplete.status === 200 && dupeBody?.itemId === resumeItemId,
+          `${dupeBody?.itemId ?? 'yok'} / ${resumeItemId ?? 'yok'}`,
+        );
+      }
+    }
+
+    /* --- 5c) Kütüphane: taxonomy, görsel küçük resim ------------------- */
+    const taxRes = await fetch(`${BRIDGE}/phone/taxonomy`, { headers: headers(token) });
+    const tax = taxRes.ok ? await taxRes.json() : null;
+    report(
+      'taxonomy kategoriler + koleksiyonlar döndürüyor',
+      taxRes.status === 200 &&
+        Array.isArray(tax?.categories) &&
+        Array.isArray(tax?.collections),
+      tax ? `${tax.categories.length} kategori · ${tax.collections.length} koleksiyon` : `HTTP ${taxRes.status}`,
+    );
+
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const pngName = `jv-verify-thumb-${Date.now()}.png`;
+    const pngUp = await uploadOnce(png, pngName);
+    const pngFile = Array.isArray(pngUp.body) ? pngUp.body[0] : null;
+    if (pngFile?.filename) createdFiles.push(join(phoneDir, pngFile.filename));
+    const thumbRes = pngFile?.itemId
+      ? await fetch(`${BRIDGE}/phone/thumb/${pngFile.itemId}`, { headers: headers(token) })
+      : null;
+    if (pngFile?.itemId) {
+      createdThumbs.push(join(APPDATA, 'phone_thumbs', `${sha(Buffer.from(pngFile.itemId))}.jpg`));
+    }
+    report(
+      'görselin küçük resmi servis ediliyor (ffmpeg ya da orijinal)',
+      Boolean(thumbRes) &&
+        thumbRes.status === 200 &&
+        String(thumbRes.headers.get('content-type') ?? '').startsWith('image/'),
+      thumbRes ? `HTTP ${thumbRes.status} · ${thumbRes.headers.get('content-type')}` : 'item yok',
+    );
+
+    const hostStatus = (host) =>
+      new Promise((resolve) => {
+        const req = httpRequest(
+          {
+            host: '127.0.0.1',
+            port: PORT,
+            path: '/phone/state',
+            method: 'GET',
+            headers: { host, authorization: `Bearer ${token}` },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode));
+          },
+        );
+        req.on('error', () => resolve(0));
+        req.end();
+      });
+    const mdnsHostStatus = await hostStatus('jointvault.local:48120');
+    const evilHostStatus = await hostStatus('evil.example:48120');
+    report(
+      'mDNS Host kapısı: jointvault.local kabul, yabancı ad 403',
+      mdnsHostStatus === 200 && evilHostStatus === 403,
+      `${mdnsHostStatus}/${evilHostStatus}`,
     );
 
     /* --- 6) Transfer listesi + dosya indirme (Range) -------------------- */
@@ -476,7 +734,19 @@ const main = async () => {
       pageServer.close();
     }
 
-    /* --- 8) Cihaz iptali ----------------------------------------------- */
+    /* --- 8) Cihaz adı + iptal ------------------------------------------ */
+    const newName = `${DEVICE_NAME}-yeni`;
+    const renamed = await invoke('phone_access_rename_device', { deviceId, name: newName });
+    const renamedDevices = await invoke('phone_access_devices');
+    report(
+      'cihaz adı değiştirildi ve listede yansıdı',
+      renamed.ok &&
+        renamed.value?.name === newName &&
+        renamedDevices.ok &&
+        renamedDevices.value.some((d) => d.id === deviceId && d.name === newName),
+      String(renamed.value?.name ?? renamed.error).slice(0, 80),
+    );
+
     const revoke = await invoke('phone_access_revoke', { deviceId });
     report('cihaz iptal edildi', revoke.ok, revoke.ok ? '' : String(revoke.error).slice(0, 100));
 
@@ -498,6 +768,13 @@ const main = async () => {
         /* kilitli değilse gider */
       }
     }
+    for (const file of createdThumbs) {
+      try {
+        rmSync(file, { force: true });
+      } catch {
+        /* önbellek yoksa sorun değil */
+      }
+    }
     // Test kayıtlarını arşivden sil (yalnız bu sonda cihazının kaynak etiketi).
     await page
       .evaluate(async () => {
@@ -505,6 +782,11 @@ const main = async () => {
           await window.__TAURI_INTERNALS__.invoke('plugin:sql|execute', {
             db: 'sqlite:jointvault.db',
             query: "DELETE FROM downloads WHERE source = 'telefon:verify-phone'",
+            values: [],
+          });
+          await window.__TAURI_INTERNALS__.invoke('plugin:sql|execute', {
+            db: 'sqlite:jointvault.db',
+            query: "DELETE FROM items WHERE source = 'telefon:verify-phone'",
             values: [],
           });
           return true;

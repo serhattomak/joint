@@ -24,7 +24,11 @@ fn job_dir(app: &AppHandle, job_id: &str) -> Result<std::path::PathBuf, String> 
     Ok(dir)
 }
 
-async fn run_ffmpeg(app: &AppHandle, ffmpeg: &Path, args: Vec<String>) -> Result<(), String> {
+pub(crate) async fn run_ffmpeg(
+    app: &AppHandle,
+    ffmpeg: &Path,
+    args: Vec<String>,
+) -> Result<(), String> {
     // Yol kayıttan çözülmüş olarak gelir (indirilen → gömülü): `sidecar` yalnızca
     // exe yanına bakardı ve indirilen ffmpeg'i göremezdi. Doğrudan yol komutu
     // çalıştırıyoruz (`components::probe_version` ile aynı kanıtlanmış desen).

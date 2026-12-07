@@ -24,6 +24,7 @@
     --danger: #ff3b30;
     --ok: #34c759;
     --radius: 12px;
+    --radius-sm: 8px;
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   }
   @media (prefers-color-scheme: dark) {
@@ -41,7 +42,8 @@
     }
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; }
+  html, body { margin: 0; max-width: 100%; }
+  html { overflow-x: hidden; }
   body {
     background: var(--bg);
     color: var(--fg);
@@ -50,56 +52,62 @@
     line-height: 1.5;
     letter-spacing: -0.006em;
     -webkit-text-size-adjust: 100%;
+    overflow-x: hidden;
   }
+  body.detail-open { overflow: hidden; }
   .shell {
     max-width: 560px;
     margin: 0 auto;
-    padding: 16px 16px calc(28px + env(safe-area-inset-bottom));
+    padding: calc(10px + env(safe-area-inset-top)) 14px calc(28px + env(safe-area-inset-bottom));
   }
   .top {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 4px 2px 14px;
+    gap: 10px;
+    padding: 2px 2px 10px;
   }
-  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: -0.018em; }
-  .brand svg { width: 24px; height: 24px; color: var(--fg); }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: -0.018em; min-width: 0; }
+  .brand svg { width: 24px; height: 24px; flex: none; color: var(--fg); }
   .status {
     display: inline-flex; align-items: center; gap: 7px;
     font-size: 12px; color: var(--muted-fg);
-    min-height: 32px;
+    min-height: 32px; flex: none; white-space: nowrap;
   }
   .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--muted-fg); flex: none; }
-  .status[data-tone="ok"] .dot { background: var(--ok); }
-  .status[data-tone="off"] .dot { background: var(--muted-fg); }
-  .status[data-tone="error"] .dot { background: var(--danger); }
   .status[data-tone="ok"] { color: var(--fg); }
-  .warn { margin: 0 2px 16px; font-size: 12px; color: var(--muted-fg); }
+  .status[data-tone="ok"] .dot { background: var(--ok); }
+  .status[data-tone="error"] .dot { background: var(--danger); }
+  .status[data-tone="off"] .dot { background: var(--muted-fg); }
+  .warn { margin: 0 2px 10px; font-size: 12px; color: var(--muted-fg); }
   h1, h2, h3 { margin: 0; }
   h2 { font-size: 17px; line-height: 1.25; font-weight: 600; letter-spacing: -0.018em; }
   .sub { margin: 3px 0 0; font-size: 12px; color: var(--muted-fg); }
+  .hint { margin: 8px 0 0; font-size: 12px; color: var(--muted-fg); }
   .card {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 14px;
+    margin-bottom: 12px;
   }
-  .stack { display: flex; flex-direction: column; gap: 14px; }
-  .field { display: flex; flex-direction: column; gap: 6px; }
+  .card > h2 + .sub { margin-bottom: 12px; }
+  .stack { display: flex; flex-direction: column; gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
   .label { font-size: 12px; color: var(--muted-fg); }
   .input, .select {
     width: 100%;
     min-height: 44px;
     border: 1px solid var(--input);
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--fg);
     padding: 10px 12px;
     font: inherit;
     font-size: 16px; /* iOS: 16px altında odakta sayfa zoom yapar */
   }
-  .input:focus-visible, .select:focus-visible, .btn:focus-visible {
+  .input:focus-visible, .select:focus-visible, .btn:focus-visible,
+  .tabs button:focus-visible, .chip:focus-visible, .tile:focus-visible {
     outline: 2px solid var(--primary);
     outline-offset: 2px;
   }
@@ -111,12 +119,13 @@
     gap: 7px;
     min-height: 44px;
     padding: 0 14px;
-    border-radius: 8px;
+    border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: transparent;
     color: var(--fg);
     font: inherit;
     font-weight: 500;
+    text-decoration: none;
     cursor: pointer;
     touch-action: manipulation;
     transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out),
@@ -124,6 +133,8 @@
   }
   .btn:active { transform: scale(0.97); }
   .btn[disabled] { opacity: 0.45; pointer-events: none; }
+  .net-off { opacity: 0.5; pointer-events: none; }
+  [hidden] { display: none !important; }
   .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
   .btn-primary[disabled] {
     opacity: 1;
@@ -132,48 +143,51 @@
     color: var(--muted-fg);
   }
   .btn-quiet { border-color: transparent; color: var(--primary); padding: 0 8px; }
-  .btn-danger { color: var(--danger); border-color: color-mix(in oklab, var(--danger) 45%, transparent); }
+  .btn-block { width: 100%; }
   .btn svg { width: 18px; height: 18px; flex: none; }
   .row { display: flex; gap: 10px; align-items: center; }
   .row > .grow { flex: 1; min-width: 0; }
-  .segmented {
+  .tabs {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 2px;
     padding: 3px;
     border: 1px solid var(--border);
     border-radius: 10px;
     background: var(--card);
-    margin-bottom: 14px;
+    margin-bottom: 12px;
   }
-  .segmented button {
+  .tabs button {
     min-height: 44px;
+    min-width: 0;
     border: 0;
     border-radius: 7px;
     background: transparent;
     color: var(--muted-fg);
     font: inherit;
+    font-size: 14px;
     font-weight: 500;
     cursor: pointer;
+    touch-action: manipulation;
     transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
   }
-  .segmented button[aria-selected="true"] {
+  .tabs button[aria-selected="true"] {
     background: var(--bg);
     color: var(--fg);
     font-weight: 600;
   }
-  .segmented button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .tabs button[disabled] { opacity: 0.45; cursor: default; }
   .divider { height: 1px; background: var(--border); margin: 14px 0; border: 0; }
-  .list { border-top: 1px solid var(--border); margin-top: 14px; }
+  .list { border-top: 1px solid var(--border); margin-top: 12px; }
   .list-row {
-    display: flex; gap: 12px; align-items: flex-start;
+    display: flex; gap: 10px; align-items: flex-start;
     padding: 12px 0;
     border-bottom: 1px solid var(--border);
   }
   .list-row:last-child { border-bottom: 0; }
   .list-row .grow { flex: 1; min-width: 0; }
   .name { font-weight: 500; overflow-wrap: anywhere; }
-  .meta { font-size: 12px; color: var(--muted-fg); display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 2px; }
+  .meta { font-size: 12px; color: var(--muted-fg); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 3px; }
   .num { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace; font-variant-numeric: tabular-nums; }
   .stamp {
     display: inline-flex; align-items: center; gap: 5px;
@@ -191,35 +205,139 @@
   .bar > i { display: block; height: 100%; width: 0; background: var(--primary); border-radius: inherit; transition: width 200ms var(--ease-out); }
   .bar[data-kind="ok"] > i { background: var(--ok); }
   .bar[data-kind="error"] > i { background: var(--danger); }
-  .note { font-size: 12px; color: var(--muted-fg); margin: 8px 0 0; }
-  /* Boş not flex boşluğu bırakmasın (duyuru gerektiğinde #live kullanılır). */
+  .note { font-size: 12px; color: var(--muted-fg); margin: 2px 0 0; }
   .note:empty { display: none; }
   .note[data-tone="error"] { color: var(--danger); }
-  .empty { text-align: center; padding: 32px 12px 20px; color: var(--muted-fg); }
+  .band {
+    display: flex; align-items: flex-start; gap: 9px;
+    border: 1px solid color-mix(in oklab, var(--danger) 40%, var(--border));
+    background: color-mix(in oklab, var(--danger) 10%, var(--card));
+    color: var(--fg);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    margin: 0 2px 12px;
+    font-size: 13px;
+  }
+  .band svg { width: 18px; height: 18px; color: var(--danger); flex: none; margin-top: 1px; }
+  .band b { font-weight: 600; }
+  .band small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted-fg); }
+  .empty { text-align: center; padding: 28px 10px 16px; color: var(--muted-fg); }
   .empty svg { width: 28px; height: 28px; opacity: 0.9; }
   .empty h3 { margin-top: 10px; font-size: 17px; font-weight: 600; color: var(--fg); letter-spacing: -0.018em; }
   .empty p { margin: 6px auto 0; max-width: 46ch; font-size: 13px; }
   .file-line {
-    display: flex; align-items: center; gap: 10px;
-    padding: 10px 0; border-bottom: 1px solid var(--border);
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 12px 0; border-bottom: 1px solid var(--border);
   }
   .file-line:last-child { border-bottom: 0; }
   .file-line .grow { flex: 1; min-width: 0; }
   .file-line .tiny { font-size: 12px; color: var(--muted-fg); }
   .file-line .bar { margin-top: 6px; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 4px; margin: 0 -2px; scrollbar-width: none; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip {
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted-fg);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+  }
+  .chip[aria-pressed="true"] {
+    background: color-mix(in oklab, var(--primary) 12%, var(--card));
+    border-color: color-mix(in oklab, var(--primary) 45%, var(--border));
+    color: var(--fg);
+    font-weight: 500;
+  }
+  .chip[disabled] { opacity: 0.45; pointer-events: none; }
+  .chip-label { font-size: 12px; color: var(--muted-fg); margin: 10px 0 0; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .tile {
+    display: flex; flex-direction: column; text-align: left;
+    min-width: 0; padding: 0; overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    color: var(--fg);
+    font: inherit;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform 150ms var(--ease-out), border-color 150ms var(--ease-out);
+  }
+  .tile:active { transform: scale(0.98); }
+  .thumb {
+    position: relative; display: block;
+    aspect-ratio: 1 / 1; width: 100%;
+    background: var(--muted);
+    overflow: hidden;
+  }
+  .thumb > svg {
+    position: absolute; inset: 50% auto auto 50%;
+    width: 28px; height: 28px; transform: translate(-50%, -50%);
+    color: var(--muted-fg); opacity: 0.8;
+  }
+  .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .tile-title {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; padding: 8px 9px 0; font-size: 13px; line-height: 1.35; font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+  .tile-meta { display: flex; flex-wrap: wrap; gap: 2px 6px; padding: 3px 9px 9px; font-size: 11px; color: var(--muted-fg); }
+  .skeleton .thumb, .skeleton .line { background: linear-gradient(90deg, var(--muted) 25%, var(--border) 50%, var(--muted) 75%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+  .skeleton { pointer-events: none; }
+  .skeleton .line { display: block; height: 10px; margin: 9px 9px 0; border-radius: 3px; }
+  .skeleton .line.short { width: 45%; margin-bottom: 9px; }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  .detail {
+    position: fixed; inset: 0; z-index: 30;
+    background: var(--bg); color: var(--fg);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .detail-top {
+    position: sticky; top: 0; z-index: 2;
+    display: flex; align-items: center; gap: 8px;
+    padding: calc(8px + env(safe-area-inset-top)) 10px 8px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+  }
+  .detail-top h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .detail-body { max-width: 560px; margin: 0 auto; padding: 14px 14px calc(28px + env(safe-area-inset-bottom)); }
+  .detail-media { margin-bottom: 14px; border-radius: var(--radius); overflow: hidden; background: #000; }
+  .detail-media video { display: block; width: 100%; max-height: 60vh; background: #000; }
+  .detail-media img { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; background: var(--muted); }
+  .detail-media.audio { background: var(--card); border: 1px solid var(--border); padding: 14px; }
+  .detail-media audio { display: block; width: 100%; }
+  .detail-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted-fg); margin-top: 6px; }
+  .detail-actions { display: flex; gap: 8px; margin: 16px 0; }
+  .detail-actions .btn { flex: 1; }
+  .detail-note { font-size: 12px; color: var(--muted-fg); margin-top: 12px; }
   .sr-only {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
   }
   .hidden { display: none !important; }
+  .spin { animation: spin 900ms linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; animation: none !important; }
-    .btn:active { transform: none; }
+    .btn:active, .tile:active { transform: none; }
   }
 </style>
 </head>
 <body>
-<div class="shell">
+<div id="shell" class="shell">
   <h1 class="sr-only">JointVault telefon erişimi</h1>
   <header class="top">
     <div class="brand" aria-label="JointVault">
@@ -240,14 +358,30 @@
     </div>
   </header>
 
-  <p class="warn" id="warn">
-    Güvenilmeyen ağlarda kullanmayın: bu bağlantı şifrelenmez (HTTP).
-  </p>
+  <p class="warn">Bağlantı şifrelenmez (HTTP). Güvenilmeyen ağlarda kullanma.</p>
 
-  <!-- Eşleşme ekranı -->
-  <section id="pairing" class="card hidden" aria-labelledby="pairTitle">
+  <div id="offline" class="band hidden" role="alert">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5"></path><path d="M12 17h.01"></path><circle cx="12" cy="12" r="9"></circle></svg>
+    <span><b>PC'ye ulaşılamıyor.</b> Yeniden deneniyor…
+      <small>Adres açılmıyorsa bilgisayardaki IP adresini dene.</small>
+    </span>
+  </div>
+
+  <div class="tabs" id="tabs" role="tablist" aria-label="Bölüm">
+    <button id="tabSendBtn" role="tab" aria-selected="true" aria-controls="panelSend" disabled>Gönder</button>
+    <button id="tabLibraryBtn" role="tab" aria-selected="false" aria-controls="panelLibrary" disabled>Kütüphane</button>
+    <button id="tabTransfersBtn" role="tab" aria-selected="false" aria-controls="panelTransfers" disabled>Transferler</button>
+  </div>
+
+  <!-- Eşleşme -->
+  <section id="pairing" class="card" aria-labelledby="pairTitle">
     <h2 id="pairTitle">Cihazı eşleştir</h2>
-    <p class="sub">PC'de JointVault → Ayarlar → Telefon erişimi ekranındaki QR kodu okutun ya da 8 haneli kodu girin.</p>
+    <p class="sub">PC'de JointVault → Ayarlar → Telefon erişimi ekranındaki QR kodu okut ya da 8 haneli kodu gir.</p>
+    <p class="hint">Adres açılmıyorsa bilgisayardaki IP adresini dene.</p>
+    <div id="pairAuto" class="row hidden" style="margin-top: 14px" role="status" aria-live="polite">
+      <svg class="spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="width:20px;height:20px;color:var(--primary)"><path d="M21 12a9 9 0 1 1-2.64-6.36"></path></svg>
+      <span class="grow" id="pairAutoText">PC ile eşleşiyor…</span>
+    </div>
     <form id="pairForm" class="stack" style="margin-top: 14px">
       <div class="field">
         <label class="label" for="pairCode">Eşleşme kodu</label>
@@ -263,69 +397,111 @@
     </form>
   </section>
 
-  <!-- Ana ekran -->
-  <section id="app" class="hidden">
-    <div class="segmented" role="tablist" aria-label="Bölüm">
-      <button id="tabSendBtn" role="tab" aria-selected="true" aria-controls="tabSend">Gönder</button>
-      <button id="tabTransfersBtn" role="tab" aria-selected="false" aria-controls="tabTransfers">Transferler</button>
+  <!-- Gönder -->
+  <section id="panelSend" role="tabpanel" aria-labelledby="tabSendBtn" class="hidden">
+    <div class="card">
+      <h2>Bağlantı gönder</h2>
+      <p class="sub">Video, ses ya da düz dosya. İndirme PC'de başlar.</p>
+      <div class="stack" style="margin-top: 12px">
+        <div class="field">
+          <label class="label" for="urlInput">Bağlantı</label>
+          <input id="urlInput" class="input" type="url" inputmode="url" autocomplete="off"
+                 autocapitalize="off" spellcheck="false" placeholder="https://…">
+        </div>
+        <div class="field hidden" id="formatField">
+          <label class="label" for="formatSelect">Kalite</label>
+          <select id="formatSelect" class="select"></select>
+        </div>
+        <p id="formatNote" class="note" role="status" aria-live="polite"></p>
+        <button class="btn btn-primary btn-block" id="sendBtn" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+          Gönder
+        </button>
+        <p id="sendNote" class="note" role="status" aria-live="polite"></p>
+      </div>
     </div>
 
-    <section id="tabSend" role="tabpanel" aria-labelledby="tabSendBtn">
-      <div class="card">
-        <h2>Bağlantı gönder</h2>
-        <p class="sub">Video, ses ya da düz dosya. İndirme PC'de başlar.</p>
-        <div class="stack" style="margin-top: 12px">
-          <div class="field">
-            <label class="label" for="urlInput">Bağlantı</label>
-            <input id="urlInput" class="input" type="url" inputmode="url" autocomplete="off"
-                   autocapitalize="off" spellcheck="false" placeholder="https://…">
-          </div>
-          <div class="field hidden" id="formatField">
-            <label class="label" for="formatSelect">Kalite</label>
-            <select id="formatSelect" class="select"></select>
-          </div>
-          <p id="formatNote" class="note" aria-live="polite"></p>
-          <button class="btn btn-primary" id="sendBtn" type="button" disabled>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
-            Gönder
-          </button>
-          <p id="sendNote" class="note" role="status" aria-live="polite"></p>
+    <div class="card">
+      <h2>Dosya gönder</h2>
+      <p class="sub">PC'deki indirme klasörünün <span class="num">Telefon</span> alt klasörüne kaydedilir.</p>
+      <div class="stack" style="margin-top: 12px">
+        <div class="field">
+          <label class="label" for="collectionSelect">Koleksiyon (isteğe bağlı)</label>
+          <select id="collectionSelect" class="select">
+            <option value="">Seçilmedi</option>
+          </select>
         </div>
+        <button class="btn btn-block" id="filePick" type="button" aria-describedby="fileHint">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"></path><path d="m7 9 5-5 5 5"></path><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path></svg>
+          Dosya seç
+        </button>
+        <input id="fileInput" type="file" multiple tabindex="-1" class="sr-only" aria-label="Gönderilecek dosyalar">
+        <p class="note" id="fileHint">Çoklu seçim sıralı yüklenir. Kopmada kaldığı yerden sürer; dosya başına iptal vardır.</p>
+        <div id="uploadList" class="list hidden"></div>
       </div>
-
-      <div class="card" style="margin-top: 14px">
-        <h2>Dosya gönder</h2>
-        <p class="sub">PC'deki indirme klasörünün <span class="num">Telefon</span> alt klasörüne kaydedilir.</p>
-        <div class="stack" style="margin-top: 12px">
-          <label class="btn" for="fileInput" tabindex="0" role="button" id="filePick">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"></path><path d="m7 9 5-5 5 5"></path><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path></svg>
-            Dosya seç
-          </label>
-          <input id="fileInput" type="file" multiple tabindex="-1" class="sr-only">
-          <p class="note">Sıralı yüklenir; her dosya için ilerleme ve iptal vardır.</p>
-          <div id="uploadList" class="list hidden" aria-live="polite"></div>
-        </div>
-      </div>
-    </section>
-
-    <section id="tabTransfers" role="tabpanel" aria-labelledby="tabTransfersBtn" class="hidden">
-      <div class="card">
-        <div class="row">
-          <div class="grow">
-            <h2>Transferler</h2>
-            <p class="sub">PC'deki tüm indirmeler</p>
-          </div>
-          <button class="btn btn-quiet" id="refreshBtn" type="button" aria-label="Listeyi tazele">Tazele</button>
-        </div>
-        <div id="transferList" class="list" aria-busy="false"></div>
-        <div id="transferEmpty" class="empty">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"></path><path d="m7 10 5 5 5-5"></path><path d="M5 20h14"></path></svg>
-          <h3>Henüz transfer yok</h3>
-          <p>Gönder sekmesinden bir bağlantı ya da dosya gönderdiğinizde burada görünür.</p>
-        </div>
-      </div>
-    </section>
+    </div>
   </section>
+
+  <!-- Kütüphane -->
+  <section id="panelLibrary" role="tabpanel" aria-labelledby="tabLibraryBtn" class="hidden">
+    <div class="card">
+      <h2>Kütüphane</h2>
+      <p class="sub">Yerel dosyası olan kayıtlar</p>
+      <div class="field" style="margin-top: 12px">
+        <label class="sr-only" for="libSearch">Kütüphanede ara</label>
+        <input id="libSearch" class="input" type="search" autocomplete="off" placeholder="Başlık, kaynak ya da not ara">
+      </div>
+      <div class="chips" id="typeChips" role="group" aria-label="Tür" style="margin-top: 10px">
+        <button class="chip" type="button" data-type="" aria-pressed="true">Tümü</button>
+        <button class="chip" type="button" data-type="video" aria-pressed="false">Video</button>
+        <button class="chip" type="button" data-type="image" aria-pressed="false">Görsel</button>
+        <button class="chip" type="button" data-type="audio" aria-pressed="false">Ses</button>
+      </div>
+      <p class="chip-label" id="catLabel">Kategori</p>
+      <div class="chips" id="categoryChips" role="group" aria-labelledby="catLabel"></div>
+      <p class="chip-label" id="colLabel">Koleksiyon</p>
+      <div class="chips" id="collectionChips" role="group" aria-labelledby="colLabel"></div>
+      <p id="libraryNote" class="note" role="status" aria-live="polite"></p>
+      <div id="libraryGrid" class="grid" aria-busy="false"></div>
+      <div id="libraryEmpty" class="empty hidden">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M3 9h18"></path><path d="M8 4v5"></path></svg>
+        <h3 id="libraryEmptyTitle">Kütüphane boş</h3>
+        <p id="libraryEmptyText">Gönder sekmesinden dosya yükle; yerel dosyası olan kayıtlar burada listelenir.</p>
+      </div>
+      <button id="libraryMore" class="btn btn-block hidden" type="button" style="margin-top: 12px">Daha fazla yükle</button>
+    </div>
+  </section>
+
+  <!-- Transferler -->
+  <section id="panelTransfers" role="tabpanel" aria-labelledby="tabTransfersBtn" class="hidden">
+    <div class="card">
+      <h2>Transferler</h2>
+      <p class="sub">PC'deki tüm indirmeler</p>
+      <div class="chips" id="transferChips" role="group" aria-label="Transfer filtresi" style="margin-top: 10px">
+        <button class="chip" type="button" data-filter="all" aria-pressed="true">Tümü</button>
+        <button class="chip" type="button" data-filter="active" aria-pressed="false">Süren</button>
+        <button class="chip" type="button" data-filter="completed" aria-pressed="false">Tamamlanan</button>
+      </div>
+      <div id="transferList" class="list" aria-busy="false"></div>
+      <div id="transferEmpty" class="empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"></path><path d="m7 10 5 5 5-5"></path><path d="M5 20h14"></path></svg>
+        <h3 id="transferEmptyTitle">Henüz transfer yok</h3>
+        <p id="transferEmptyText">Gönder sekmesinden bir bağlantı ya da dosya gönderdiğinde burada görünür.</p>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- Kayıt detayı -->
+<div id="detail" class="detail hidden" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+  <div class="detail-top">
+    <button id="detailBack" class="btn btn-quiet" type="button" aria-label="Geri dön">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>
+      Geri
+    </button>
+    <h2 id="detailTitle">Kayıt</h2>
+  </div>
+  <div id="detailBody" class="detail-body"></div>
 </div>
 
 <div id="live" class="sr-only" role="status" aria-live="polite"></div>
@@ -337,38 +513,47 @@
   const LS_TOKEN = 'jv-phone-token';
   const LS_NAME = 'jv-phone-name';
   const LS_ID = 'jv-phone-id';
-  const POLL_MS = 2000;
+  const PAGE_SIZE = 24;
+  const CHUNK = 4 * 1024 * 1024;
+  const MAX_NET_RETRIES = 8;
 
   const $ = (id) => document.getElementById(id);
   const token = () => localStorage.getItem(LS_TOKEN) || '';
   const deviceName = () => localStorage.getItem(LS_NAME) || '';
 
-  let signedIn = Boolean(token());
-  let currentTab = 'send';
-  let formatsAbort = null;
-  let formatTimer = 0;
-  let formatList = [];
-  let plainFile = false;
-  let transfersRaw = '';
-  let polling = false;
-  let uploading = false;
-  let currentXhr = null;
-  let pendingUploads = [];
-  let sendBusy = false;
-  let formatState = 'idle'; // idle | loading | ok | plain | error
-
-  const live = (text) => { $('live').textContent = text; };
-
-  const svg = (paths) =>
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ' +
-    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
+  const state = {
+    signedIn: Boolean(token()),
+    tab: 'send',
+    offline: false,
+    pollTimer: 0,
+    formats: [],
+    plainFile: false,
+    formatState: 'idle', // idle | loading | ok | plain | error
+    formatsAbort: null,
+    formatTimer: 0,
+    sendBusy: false,
+    taxonomy: null,
+    library: {
+      items: [], done: false, loading: false, seq: 0,
+      q: '', type: '', categoryId: '', collectionId: '',
+    },
+    transfers: { rows: [], filter: 'all', key: '', loading: false },
+    uploads: [],
+    uploading: false,
+    detailId: '',
+    detailOpener: null,
+  };
 
   const ICON = {
-    active: svg('<path d="M12 4v11"></path><path d="m7 10 5 5 5-5"></path><path d="M5 20h14"></path>'),
-    queued: svg('<circle cx="12" cy="12" r="8"></circle><path d="M12 8v4l3 2"></path>'),
-    paused: svg('<path d="M9 5v14"></path><path d="M15 5v14"></path>'),
-    completed: svg('<path d="m5 12 4.5 4.5L19 7"></path>'),
-    error: svg('<path d="M12 8v5"></path><path d="M12 17h.01"></path><circle cx="12" cy="12" r="9"></circle>'),
+    active: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"></path><path d="m7 10 5 5 5-5"></path><path d="M5 20h14"></path></svg>',
+    queued: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><path d="M12 8v4l3 2"></path></svg>',
+    paused: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5v14"></path><path d="M15 5v14"></path></svg>',
+    completed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"></path></svg>',
+    error: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5"></path><path d="M12 17h.01"></path><circle cx="12" cy="12" r="9"></circle></svg>',
+    media: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="m4 17 5-5 4 4 3-3 4 4"></path></svg>',
+    file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v5h5"></path><path d="M6 3h8l5 5v13H6z"></path></svg>',
+    download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"></path><path d="m7 10 5 5 5-5"></path><path d="M5 20h14"></path></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"></path></svg>',
   };
 
   const STATUS = {
@@ -379,6 +564,14 @@
     error: { label: 'Hata', kind: 'error' },
   };
 
+  const KIND = { video: 'Video', image: 'Görsel', audio: 'Ses', other: 'Dosya' };
+
+  const live = (text) => {
+    const box = $('live');
+    box.textContent = '';
+    setTimeout(() => { box.textContent = text; }, 30);
+  };
+
   function formatBytes(n) {
     if (n === null || n === undefined || !Number.isFinite(n) || n <= 0) return '';
     if (n < 1024) return n + ' B';
@@ -387,46 +580,72 @@
     return (n / (1024 * 1024 * 1024)).toFixed(2).replace('.', ',') + ' GB';
   }
 
-  function formatDate(iso) {
-    if (!iso) return '';
-    const d = new Date(iso);
+  function formatDate(value) {
+    if (!value) return '';
+    const d = typeof value === 'number' ? new Date(value) : new Date(value);
     if (Number.isNaN(d.getTime())) return '';
     return d.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   }
 
+  function withToken(url) {
+    if (!url) return '';
+    try {
+      const u = new URL(url, location.origin);
+      if (token()) u.searchParams.set('token', token());
+      return u.pathname + u.search;
+    } catch (e) {
+      return url;
+    }
+  }
+
   function setStatus(text, tone) {
-    if ($('pcStatusText').textContent !== text) $('pcStatusText').textContent = text;
+    const el = $('pcStatusText');
+    if (el.textContent !== text) el.textContent = text;
     $('pcStatus').dataset.tone = tone;
   }
 
-  function showPairing(message) {
-    signedIn = false;
-    $('app').classList.add('hidden');
-    $('pairing').classList.remove('hidden');
-    $('pairError').textContent = message || '';
-    $('pairName').value = deviceName();
-    setStatus('Eşleşme gerekli', 'off');
+  function syncSend() {
+    const url = $('urlInput').value.trim();
+    const ready = state.formatState === 'ok' || state.formatState === 'plain';
+    $('sendBtn').disabled = state.offline || state.sendBusy || !state.signedIn || !url || !ready;
   }
 
-  function signOut(message) {
-    localStorage.removeItem(LS_TOKEN);
-    localStorage.removeItem(LS_NAME);
-    localStorage.removeItem(LS_ID);
-    $('pairCode').value = '';
-    showPairing(message || '');
+  function syncOfflineControls() {
+    const off = state.offline;
+    $('filePick').disabled = off || !state.signedIn;
+    $('libSearch').disabled = off || !state.signedIn;
+    $('libraryMore').disabled = off || state.library.loading;
+    $('categoryChips').querySelectorAll('button').forEach((b) => { b.disabled = off; });
+    $('collectionChips').querySelectorAll('button').forEach((b) => { b.disabled = off; });
+    $('typeChips').querySelectorAll('button').forEach((b) => { b.disabled = off; });
+    $('transferChips').querySelectorAll('button').forEach((b) => { b.disabled = off; });
+    document.querySelectorAll('[data-net]').forEach((el) => {
+      if (el.tagName === 'BUTTON' || el.tagName === 'A') {
+        el.classList.toggle('net-off', off);
+        if (el.tagName === 'A') el.setAttribute('aria-disabled', off ? 'true' : 'false');
+      }
+    });
+    syncSend();
   }
 
-  async function api(path, options) {
-    const opts = Object.assign({}, options || {});
-    const headers = Object.assign({}, opts.headers || {});
-    if (token()) headers.authorization = 'Bearer ' + token();
-    opts.headers = headers;
-    const res = await fetch(path, opts);
-    if (res.status === 401) {
-      signOut('Bu cihazın erişimi kaldırılmış. PC\'den yeniden eşleştirin.');
-      throw new Error('unauthorized');
+  function setOffline(offline) {
+    if (state.offline === offline) {
+      syncOfflineControls();
+      return;
     }
-    return res;
+    const wasOffline = state.offline;
+    state.offline = offline;
+    $('offline').classList.toggle('hidden', !offline);
+    document.body.classList.toggle('is-offline', offline);
+    if (offline) {
+      setStatus('PC: ulaşılamıyor', 'error');
+      live("PC'ye ulaşılamıyor. Yeniden deneniyor.");
+    }
+    syncOfflineControls();
+    if (!offline && wasOffline && state.signedIn) {
+      if (state.tab === 'transfers') void loadTransfers();
+      else if (state.tab === 'library' && !state.library.items.length) void loadLibrary(true);
+    }
   }
 
   async function readError(res, fallback) {
@@ -437,17 +656,108 @@
     return fallback + ' (HTTP ' + res.status + ')';
   }
 
-  // ---------------------------------------------------------- eşleşme
+  async function api(path, options) {
+    const opts = Object.assign({}, options || {});
+    const headers = new Headers(opts.headers || {});
+    if (token()) headers.set('authorization', 'Bearer ' + token());
+    opts.headers = headers;
+    let res;
+    try {
+      res = await fetch(path, opts);
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw e;
+      setOffline(true);
+      throw e;
+    }
+    if (res.status === 401) {
+      signOut("Bu cihazın erişimi kaldırılmış. PC'den yeniden eşleştir.");
+      throw new Error('unauthorized');
+    }
+    if (state.offline && res.ok) {
+      setOffline(false);
+      setStatus('PC: bağlı', 'ok');
+    }
+    return res;
+  }
+
+  // ------------------------------------------------------------- eşleşme
+
+  function suggestedName() {
+    const ua = navigator.userAgent || '';
+    let device = 'Telefon';
+    if (/iPhone/i.test(ua)) device = 'iPhone';
+    else if (/iPad/i.test(ua)) device = 'iPad';
+    else if (/Android/i.test(ua)) device = 'Android telefon';
+    else if (/Windows/i.test(ua)) device = 'Windows aygıtı';
+    else if (/Macintosh|Mac OS X/i.test(ua)) device = 'Mac';
+    else if (/Linux/i.test(ua)) device = 'Linux aygıtı';
+    let browser = '';
+    if (/Edg\//i.test(ua)) browser = 'Edge';
+    else if (/CriOS|Chrome\//i.test(ua)) browser = 'Chrome';
+    else if (/Firefox|FxiOS/i.test(ua)) browser = 'Firefox';
+    else if (/Safari\//i.test(ua)) browser = 'Safari';
+    const name = browser ? device + ' · ' + browser : device;
+    return name.slice(0, 60);
+  }
 
   function pairCodeFromHash() {
     const m = (location.hash || '').replace(/^#/, '').trim();
     return /^\d{8}$/.test(m) ? m : '';
   }
 
+  function showPairing(message) {
+    state.signedIn = false;
+    $('pairing').classList.remove('hidden');
+    $('panelSend').classList.add('hidden');
+    $('panelLibrary').classList.add('hidden');
+    $('panelTransfers').classList.add('hidden');
+    $('tabs').querySelectorAll('button').forEach((b) => {
+      b.disabled = true;
+      b.setAttribute('aria-selected', 'false');
+    });
+    $('tabSendBtn').setAttribute('aria-selected', 'true');
+    $('pairAuto').classList.add('hidden');
+    $('pairForm').classList.remove('hidden');
+    setStatus('Eşleşme gerekli', 'off');
+    if (!$('pairName').value) $('pairName').value = suggestedName();
+    $('pairError').textContent = message || '';
+    syncSend();
+  }
+
+  function signOut(message) {
+    localStorage.removeItem(LS_TOKEN);
+    localStorage.removeItem(LS_NAME);
+    localStorage.removeItem(LS_ID);
+    state.signedIn = false;
+    state.formats = [];
+    state.plainFile = false;
+    state.formatState = 'idle';
+    state.taxonomy = null;
+    state.library.items = [];
+    state.transfers.key = '';
+    state.transfers.rows = [];
+    state.uploads.forEach((entry) => {
+      entry.canceled = true;
+      if (entry.controller) entry.controller.abort();
+    });
+    state.uploads = [];
+    state.uploading = false;
+    $('uploadList').textContent = '';
+    $('uploadList').classList.add('hidden');
+    $('libraryGrid').textContent = '';
+    $('transferList').textContent = '';
+    $('detail').classList.add('hidden');
+    document.body.classList.remove('detail-open');
+    $('shell').inert = false;
+    $('pairCode').value = '';
+    setStatus('Eşleşme gerekli', 'off');
+    showPairing(message || '');
+  }
+
   async function submitPair(event) {
     event.preventDefault();
     const code = $('pairCode').value.trim();
-    const name = $('pairName').value.trim() || 'Telefon';
+    const name = $('pairName').value.trim() || suggestedName() || 'Telefon';
     if (!/^\d{8}$/.test(code)) {
       $('pairError').textContent = 'Kod 8 haneli sayı olmalı.';
       return;
@@ -469,64 +779,944 @@
       localStorage.setItem(LS_NAME, data.deviceName || name);
       localStorage.setItem(LS_ID, data.deviceId || '');
       history.replaceState(null, '', '/');
-      signedIn = true;
       await enterApp();
+      live('Eşleşti. Gönder sekmesi açık.');
     } catch (e) {
-      $('pairError').textContent = 'PC\'ye ulaşılamadı. Aynı ağda olduğunuzu kontrol edin.';
+      $('pairError').textContent = "PC'ye ulaşılamadı. Aynı ağda olduğunu ve adresi kontrol et.";
     } finally {
       $('pairSubmit').disabled = false;
     }
   }
 
-  // ---------------------------------------------------------- durum
+  async function autoPair(code) {
+    $('pairAuto').classList.remove('hidden');
+    $('pairForm').classList.add('hidden');
+    setStatus('PC ile eşleşiyor…', 'off');
+    $('pairName').value = suggestedName();
+    $('pairCode').value = code;
+    history.replaceState(null, '', '/pair');
+    let message = '';
+    try {
+      const res = await fetch('/phone/pair', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code, deviceName: $('pairName').value }),
+      });
+      if (!res.ok) {
+        message = await readError(res, 'Eşleştirilemedi.');
+      } else {
+        const data = await res.json();
+        localStorage.setItem(LS_TOKEN, data.token);
+        localStorage.setItem(LS_NAME, data.deviceName || $('pairName').value);
+        localStorage.setItem(LS_ID, data.deviceId || '');
+        $('pairAuto').classList.add('hidden');
+        history.replaceState(null, '', '/');
+        await enterApp();
+        live('Eşleşti. Gönder sekmesi açık.');
+        return;
+      }
+    } catch (e) {
+      message = "PC'ye ulaşılamadı. Aynı ağda olduğunu ve adresi kontrol et.";
+    }
+    $('pairAuto').classList.add('hidden');
+    $('pairForm').classList.remove('hidden');
+    setStatus('Eşleşme gerekli', 'off');
+    $('pairError').textContent = message;
+    live(message);
+  }
 
-  async function refreshState() {
-    if (!signedIn) return false;
+  // ------------------------------------------------------------- bağlantı
+
+  async function refreshStateOnce() {
+    if (!state.signedIn) return false;
     try {
       const res = await api('/phone/state');
       if (!res.ok) {
-        setStatus('PC: ulaşılamıyor', 'error');
+        setOffline(true);
         return false;
       }
-      const state = await res.json();
-      if (!state.enabled) {
-        setStatus('PC: erişim kapalı', 'off');
-      } else {
-        setStatus('PC: bağlı', 'ok');
-      }
-      document.title = 'JointVault · ' + (state.deviceName || 'Telefon');
+      const body = await res.json();
+      state.offline = false;
+      setOffline(false);
+      setStatus(body.enabled ? 'PC: bağlı' : 'PC: erişim kapalı', body.enabled ? 'ok' : 'off');
+      document.title = 'JointVault · ' + (body.deviceName || 'Telefon');
       return true;
     } catch (e) {
-      if (token()) setStatus('PC: ulaşılamıyor', 'error');
+      if (!state.signedIn) return false;
+      setOffline(true);
       return false;
     }
   }
 
+  function startStatePolling() {
+    if (state.pollTimer) clearTimeout(state.pollTimer);
+    const tick = async () => {
+      if (!state.signedIn) return;
+      let ok = false;
+      if (!document.hidden) ok = await refreshStateOnce();
+      state.pollTimer = setTimeout(tick, ok ? 3000 : 5000);
+    };
+    void tick();
+  }
+
   async function enterApp() {
+    state.signedIn = true;
     $('pairing').classList.add('hidden');
-    $('app').classList.remove('hidden');
-    const ok = await refreshState();
-    if (ok) {
-      await loadTransfers();
-      startPolling();
+    $('tabs').querySelectorAll('button').forEach((b) => { b.disabled = false; });
+    selectTab('send');
+    await loadTaxonomy();
+    await refreshStateOnce();
+    startStatePolling();
+    void loadTransfers();
+  }
+
+  // ------------------------------------------------------------- sekmeler
+
+  function selectTab(tab) {
+    if (!state.signedIn) return;
+    state.tab = tab;
+    const map = [
+      ['send', 'tabSendBtn', 'panelSend'],
+      ['library', 'tabLibraryBtn', 'panelLibrary'],
+      ['transfers', 'tabTransfersBtn', 'panelTransfers'],
+    ];
+    for (const [key, btn, panel] of map) {
+      const active = key === tab;
+      $(btn).setAttribute('aria-selected', String(active));
+      $(panel).classList.toggle('hidden', !active);
+    }
+    if (tab === 'library') {
+      if (!state.library.items.length && !state.library.loading) void loadLibrary(true);
+      else void loadTaxonomy();
+    }
+    if (tab === 'transfers') void loadTransfers();
+  }
+
+  // ------------------------------------------------------------- taksonomi
+
+  function chip(label, value, pressed, action) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'chip';
+    b.textContent = label;
+    b.dataset.value = value;
+    b.dataset.action = action;
+    b.setAttribute('aria-pressed', String(pressed));
+    return b;
+  }
+
+  function renderTaxonomy() {
+    const tax = state.taxonomy;
+    if (!tax) return;
+    const catBox = $('categoryChips');
+    const colBox = $('collectionChips');
+    catBox.textContent = '';
+    colBox.textContent = '';
+    catBox.appendChild(chip('Tüm kategoriler', '', !state.library.categoryId, 'category'));
+    for (const c of tax.categories || []) {
+      catBox.appendChild(chip(c.name, c.id, state.library.categoryId === c.id, 'category'));
+    }
+    colBox.appendChild(chip('Tüm koleksiyonlar', '', !state.library.collectionId, 'collection'));
+    for (const c of tax.collections || []) {
+      colBox.appendChild(chip(c.name, c.id, state.library.collectionId === c.id, 'collection'));
+    }
+    $('catLabel').classList.toggle('hidden', !(tax.categories || []).length);
+    $('categoryChips').classList.toggle('hidden', !(tax.categories || []).length);
+    $('colLabel').classList.toggle('hidden', !(tax.collections || []).length);
+    $('collectionChips').classList.toggle('hidden', !(tax.collections || []).length);
+    syncFilterChips();
+    syncOfflineControls();
+  }
+
+  function syncFilterChips() {
+    document.querySelectorAll('#typeChips .chip').forEach((b) => {
+      b.setAttribute('aria-pressed', String((b.dataset.type || '') === state.library.type));
+    });
+    document.querySelectorAll('#categoryChips .chip').forEach((b) => {
+      b.setAttribute('aria-pressed', String((b.dataset.value || '') === state.library.categoryId));
+    });
+    document.querySelectorAll('#collectionChips .chip').forEach((b) => {
+      b.setAttribute('aria-pressed', String((b.dataset.value || '') === state.library.collectionId));
+    });
+  }
+
+  async function loadTaxonomy() {
+    if (!state.signedIn) return;
+    if (state.taxonomy) {
+      renderTaxonomy();
+      fillSendCollections();
+      return;
+    }
+    try {
+      const res = await api('/phone/taxonomy');
+      if (!res.ok) return;
+      state.taxonomy = await res.json();
+      renderTaxonomy();
+      fillSendCollections();
+    } catch (e) { /* çevrimdışı: yeniden bağlanınca denenir */ }
+  }
+
+  function fillSendCollections() {
+    const select = $('collectionSelect');
+    const current = select.value;
+    select.textContent = '';
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = 'Seçilmedi';
+    select.appendChild(none);
+    const list = (state.taxonomy && state.taxonomy.collections) || [];
+    for (const c of list) {
+      const opt = document.createElement('option');
+      opt.value = c.id;
+      opt.textContent = c.name;
+      select.appendChild(opt);
+    }
+    if (current && list.some((c) => c.id === current)) select.value = current;
+    select.disabled = !list.length;
+    if (!list.length) none.textContent = 'Koleksiyon yok';
+  }
+
+  // ------------------------------------------------------------- gönder: link
+
+  function resetFormats(message) {
+    state.formats = [];
+    state.plainFile = false;
+    state.formatState = 'idle';
+    $('formatField').classList.add('hidden');
+    $('formatSelect').textContent = '';
+    $('formatNote').textContent = message || '';
+    $('formatNote').dataset.tone = '';
+    syncSend();
+  }
+
+  function fillFormats(list) {
+    state.formats = list;
+    const select = $('formatSelect');
+    select.textContent = '';
+    for (const f of list) {
+      const opt = document.createElement('option');
+      opt.value = f.id;
+      opt.textContent = f.label + (formatBytes(f.filesize) ? ' · ' + formatBytes(f.filesize) : '');
+      select.appendChild(opt);
+    }
+    const auto = list.find((f) => f.id === 'auto');
+    select.value = auto ? auto.id : (list[0] ? list[0].id : '');
+    $('formatField').classList.remove('hidden');
+    state.formatState = 'ok';
+    syncSend();
+  }
+
+  async function loadFormats() {
+    const url = $('urlInput').value.trim();
+    resetFormats('');
+    if (!/^https?:\/\//i.test(url)) {
+      if (url) $('formatNote').textContent = 'Bağlantı http:// ya da https:// ile başlamalı.';
+      return;
+    }
+    if (state.formatsAbort) state.formatsAbort.abort();
+    state.formatsAbort = new AbortController();
+    state.formatState = 'loading';
+    syncSend();
+    $('formatNote').textContent = 'Formatlar getiriliyor…';
+    try {
+      const res = await api('/phone/formats?url=' + encodeURIComponent(url), {
+        signal: state.formatsAbort.signal,
+      });
+      if (url !== $('urlInput').value.trim()) return;
+      if (!res.ok) {
+        state.formatState = 'error';
+        $('formatNote').textContent = await readError(res, 'Formatlar alınamadı.');
+        $('formatNote').dataset.tone = 'error';
+        live($('formatNote').textContent);
+        syncSend();
+        return;
+      }
+      const list = await res.json();
+      if (!Array.isArray(list) || list.length === 0) {
+        state.plainFile = true;
+        state.formatState = 'plain';
+        $('formatNote').textContent = 'Düz dosya bağlantısı: format seçimi yok.';
+        syncSend();
+        return;
+      }
+      fillFormats(list);
+      $('formatNote').textContent = 'En iyi kalite varsayılandır.';
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      if (!state.signedIn) return;
+      state.formatState = 'error';
+      $('formatNote').textContent = 'Formatlar alınamadı. Bağlantıyı kontrol et.';
+      $('formatNote').dataset.tone = 'error';
+      syncSend();
     }
   }
 
-  // ---------------------------------------------------------- transferler
+  async function sendUrl() {
+    const url = $('urlInput').value.trim();
+    if (!url || state.sendBusy || state.offline) return;
+    const body = { url };
+    if (!state.plainFile && state.formats.length) body.formatId = $('formatSelect').value;
+    state.sendBusy = true;
+    syncSend();
+    $('sendNote').textContent = 'Gönderiliyor…';
+    try {
+      const res = await api('/phone/url', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const message = await readError(res, 'Gönderilemedi.');
+        $('sendNote').textContent = message;
+        $('sendNote').dataset.tone = 'error';
+        live(message);
+        return;
+      }
+      $('sendNote').textContent = "PC'ye gönderildi. Transferler sekmesinde izle.";
+      live('Bağlantı PC\'ye gönderildi.');
+      $('urlInput').value = '';
+      resetFormats('');
+      await loadTransfers();
+      selectTab('transfers');
+    } catch (e) {
+      if (!state.signedIn) return;
+      $('sendNote').textContent = "PC'ye ulaşılamadı.";
+      $('sendNote').dataset.tone = 'error';
+      live("PC'ye ulaşılamadı.");
+    } finally {
+      state.sendBusy = false;
+      syncSend();
+    }
+  }
+
+  // ------------------------------------------------------------- gönder: dosya
+
+  function uid() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    return Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+
+  function addUploadRow(entry) {
+    const row = document.createElement('div');
+    row.className = 'file-line';
+    row.dataset.uploadId = entry.id;
+
+    const grow = document.createElement('div');
+    grow.className = 'grow';
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = entry.name;
+    const meta = document.createElement('div');
+    meta.className = 'tiny meta';
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-label', entry.name + ' yükleme ilerlemesi');
+    bar.setAttribute('aria-valuemin', '0');
+    bar.setAttribute('aria-valuemax', '100');
+    bar.setAttribute('aria-valuenow', '0');
+    const fill = document.createElement('i');
+    bar.appendChild(fill);
+    grow.appendChild(name);
+    grow.appendChild(meta);
+    grow.appendChild(bar);
+
+    const cancel = document.createElement('button');
+    cancel.className = 'btn btn-quiet';
+    cancel.type = 'button';
+    cancel.textContent = 'İptal';
+    cancel.dataset.cancel = entry.id;
+    cancel.setAttribute('aria-label', entry.name + ' yüklemesini iptal et');
+
+    row.appendChild(grow);
+    row.appendChild(cancel);
+    $('uploadList').classList.remove('hidden');
+    $('uploadList').appendChild(row);
+    entry.ui = { row, meta, bar, fill, cancel };
+    renderUpload(entry);
+    return entry.ui;
+  }
+
+  function uploadStatusText(entry) {
+    const pct = entry.size ? Math.min(100, Math.round((entry.received / entry.size) * 100)) : 0;
+    if (entry.status === 'queued') return 'Sırada';
+    if (entry.status === 'uploading') return 'Yükleniyor · %' + pct;
+    if (entry.status === 'retrying') return 'Yeniden deneniyor · %' + pct;
+    if (entry.status === 'done') return '';
+    if (entry.status === 'canceled') return 'İptal edildi';
+    if (entry.status === 'error') return 'Hata';
+    return '';
+  }
+
+  function renderUpload(entry) {
+    if (!entry.ui) return;
+    const { meta, bar, fill, cancel } = entry.ui;
+    const grow = entry.ui.row.querySelector('.grow');
+    grow.querySelectorAll('.upload-extra, .upload-error').forEach((n) => n.remove());
+    const size = formatBytes(entry.size);
+    meta.textContent = [uploadStatusText(entry), size].filter(Boolean).join(' · ');
+    const pct = entry.size ? Math.min(100, Math.round((entry.received / entry.size) * 100)) : 0;
+    fill.style.width = pct + '%';
+    bar.setAttribute('aria-valuenow', String(pct));
+    bar.dataset.kind = entry.status === 'done' ? 'ok' : entry.status === 'error' ? 'error' : '';
+    cancel.hidden = entry.status === 'done' || entry.status === 'canceled' || entry.status === 'error';
+    if (entry.status === 'done') {
+      const stamp = document.createElement('span');
+      stamp.className = 'stamp upload-extra';
+      stamp.dataset.kind = 'ok';
+      stamp.innerHTML = ICON.check;
+      stamp.appendChild(document.createTextNode(entry.itemId ? 'Arşive eklendi' : "PC'ye kaydedildi"));
+      grow.appendChild(stamp);
+      if (entry.itemId) {
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'btn btn-quiet upload-extra';
+        open.dataset.openItem = entry.itemId;
+        open.textContent = 'Kütüphanede gör';
+        open.style.minHeight = '44px';
+        grow.appendChild(open);
+      }
+    }
+    if (entry.status === 'error' && entry.error) {
+      const err = document.createElement('div');
+      err.className = 'tiny upload-error';
+      err.style.color = 'var(--danger)';
+      err.textContent = entry.error;
+      grow.appendChild(err);
+    }
+  }
+
+  function enqueueFiles(files) {
+    const list = Array.from(files || []);
+    if (!list.length || !state.signedIn || state.offline) return;
+    const collectionId = $('collectionSelect').value || null;
+    for (const file of list) {
+      const entry = {
+        id: uid(),
+        file,
+        name: file.name || 'dosya',
+        size: file.size || 0,
+        collectionId,
+        status: 'queued',
+        received: 0,
+        uploadId: '',
+        canceled: false,
+        controller: null,
+        itemId: null,
+        error: '',
+        failures: 0,
+        ui: null,
+      };
+      state.uploads.push(entry);
+      addUploadRow(entry);
+    }
+    live(list.length + ' dosya kuyruğa alındı.');
+    void drainUploads();
+  }
+
+  function waitWhile(entry, ms) {
+    return new Promise((resolve) => {
+      const started = Date.now();
+      const timer = setInterval(() => {
+        if (entry.canceled || Date.now() - started >= ms) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 80);
+    });
+  }
+
+  function canceledError() {
+    const e = new Error('canceled');
+    e.canceled = true;
+    return e;
+  }
+
+  async function initUpload(entry) {
+    const body = { filename: entry.name, size: entry.size };
+    if (entry.collectionId) body.collectionId = entry.collectionId;
+    const res = await api('/phone/upload/init', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.status === 401) throw new Error('unauthorized');
+    if (!res.ok) {
+      const error = new Error(await readError(res, 'Yükleme başlatılamadı.'));
+      error.status = res.status;
+      throw error;
+    }
+    const data = await res.json();
+    entry.uploadId = data.uploadId;
+    entry.received = 0;
+  }
+
+  async function headOffset(entry) {
+    let failures = 0;
+    for (;;) {
+      if (entry.canceled) throw canceledError();
+      try {
+        if (!entry.uploadId) {
+          await initUpload(entry);
+          return 0;
+        }
+        const res = await api('/phone/upload/' + encodeURIComponent(entry.uploadId), { method: 'HEAD' });
+        if (res.status === 404) {
+          entry.uploadId = '';
+          await initUpload(entry);
+          return 0;
+        }
+        if (!res.ok) throw new Error('HEAD HTTP ' + res.status);
+        const value = Number(res.headers.get('x-upload-received'));
+        return Number.isFinite(value) && value >= 0 ? value : 0;
+      } catch (e) {
+        if (e && (e.canceled || e.message === 'unauthorized')) throw e;
+        if (e && e.status && e.status < 500) throw e;
+        failures += 1;
+        if (failures > MAX_NET_RETRIES) throw new Error('Bağlantı kurulamadı; yükleme durdu.');
+        entry.status = 'retrying';
+        renderUpload(entry);
+        await waitWhile(entry, Math.min(1000 * failures, 5000));
+      }
+    }
+  }
+
+  async function uploadEntry(entry) {
+    entry.status = 'uploading';
+    entry.error = '';
+    renderUpload(entry);
+    try {
+      let offset = await headOffset(entry);
+      entry.received = offset;
+      while (offset < entry.size) {
+        if (entry.canceled) throw canceledError();
+        const end = Math.min(offset + CHUNK, entry.size);
+        entry.controller = new AbortController();
+        try {
+          const res = await api('/phone/upload/' + encodeURIComponent(entry.uploadId) + '?offset=' + offset, {
+            method: 'PUT',
+            headers: { 'content-type': 'application/octet-stream' },
+            body: entry.file.slice(offset, end),
+            signal: entry.controller.signal,
+          });
+          if (res.status === 409) {
+            const info = await res.json().catch(() => null);
+            offset = Number(info && info.received);
+            if (!Number.isFinite(offset)) offset = await headOffset(entry);
+          } else if (!res.ok) {
+            const error = new Error(await readError(res, 'Parça yüklenemedi.'));
+            error.status = res.status;
+            throw error;
+          } else {
+            const info = await res.json();
+            offset = Number(info.received);
+          }
+          entry.received = offset;
+          entry.failures = 0;
+          entry.status = 'uploading';
+          renderUpload(entry);
+        } catch (e) {
+          if (entry.canceled || (e && e.name === 'AbortError')) throw canceledError();
+          if (e && e.message === 'unauthorized') throw e;
+          if (e && e.status && e.status < 500) throw e;
+          entry.failures += 1;
+          if (entry.failures > MAX_NET_RETRIES) throw e;
+          entry.status = 'retrying';
+          renderUpload(entry);
+          await waitWhile(entry, Math.min(1000 * entry.failures, 5000));
+          if (entry.canceled) throw canceledError();
+          offset = await headOffset(entry);
+          entry.received = offset;
+          entry.status = 'uploading';
+          renderUpload(entry);
+        } finally {
+          entry.controller = null;
+        }
+      }
+
+      if (entry.canceled) throw canceledError();
+      let completed = null;
+      let lastError = null;
+      for (let i = 0; i < 3; i++) {
+        if (entry.canceled) throw canceledError();
+        try {
+          const res = await api('/phone/upload/' + encodeURIComponent(entry.uploadId) + '/complete', { method: 'POST' });
+          if (!res.ok) {
+            const error = new Error(await readError(res, 'Yükleme tamamlanamadı.'));
+            error.status = res.status;
+            throw error;
+          }
+          completed = await res.json();
+          break;
+        } catch (e) {
+          lastError = e;
+          if (e && (e.canceled || e.message === 'unauthorized')) throw e;
+          if (e && e.status && e.status < 500) throw e;
+          await waitWhile(entry, 1000 * (i + 1));
+        }
+      }
+      if (!completed) throw lastError || new Error('Yükleme tamamlanamadı.');
+      entry.status = 'done';
+      entry.received = entry.size;
+      entry.itemId = completed.itemId || null;
+      renderUpload(entry);
+      live(entry.itemId ? 'Arşive eklendi: ' + entry.name : "PC'ye kaydedildi: " + entry.name);
+      if (state.tab === 'transfers') void loadTransfers();
+    } catch (e) {
+      if (entry.canceled || (e && e.canceled) || !state.signedIn) {
+        entry.status = 'canceled';
+      } else {
+        entry.status = 'error';
+        entry.error = e && e.message ? e.message : 'Yükleme başarısız.';
+        live('Yükleme hatası: ' + entry.name);
+      }
+      renderUpload(entry);
+    }
+  }
+
+  async function drainUploads() {
+    if (state.uploading) return;
+    state.uploading = true;
+    try {
+      for (;;) {
+        const entry = state.uploads.find((x) => x.status === 'queued');
+        if (!entry) break;
+        await uploadEntry(entry);
+      }
+    } finally {
+      state.uploading = false;
+    }
+  }
+
+  function cancelUpload(id) {
+    const entry = state.uploads.find((x) => x.id === id);
+    if (!entry) return;
+    entry.canceled = true;
+    if (entry.controller) entry.controller.abort();
+    if (entry.status === 'queued') {
+      entry.status = 'canceled';
+      renderUpload(entry);
+    }
+    live('Yükleme iptal edildi: ' + entry.name);
+  }
+
+  // ------------------------------------------------------------- kütüphane
+
+  function libraryHasFilters() {
+    return Boolean(state.library.q || state.library.type || state.library.categoryId || state.library.collectionId);
+  }
+
+  function skeletonTile() {
+    const tile = document.createElement('div');
+    tile.className = 'tile skeleton';
+    tile.setAttribute('aria-hidden', 'true');
+    tile.innerHTML = '<span class="thumb"></span><span class="line"></span><span class="line short"></span>';
+    return tile;
+  }
+
+  function buildTile(item) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tile';
+    b.dataset.itemId = item.id;
+    const label = [item.title || 'Adsız', KIND[item.kind] || 'Dosya', formatBytes(item.size)].filter(Boolean).join(' · ');
+    b.setAttribute('aria-label', label);
+
+    const thumb = document.createElement('span');
+    thumb.className = 'thumb';
+    thumb.innerHTML = item.kind === 'other' ? ICON.file : ICON.media;
+    if (item.thumbUrl) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.addEventListener('error', () => { img.remove(); });
+      img.src = withToken(item.thumbUrl);
+      thumb.appendChild(img);
+    }
+    b.appendChild(thumb);
+
+    const title = document.createElement('span');
+    title.className = 'tile-title';
+    title.textContent = item.title || 'Adsız';
+    b.appendChild(title);
+
+    const meta = document.createElement('span');
+    meta.className = 'tile-meta';
+    const kind = document.createElement('span');
+    kind.textContent = KIND[item.kind] || 'Dosya';
+    meta.appendChild(kind);
+    const size = formatBytes(item.size);
+    if (size) {
+      const s = document.createElement('span');
+      s.className = 'num';
+      s.textContent = size;
+      meta.appendChild(s);
+    }
+    b.appendChild(meta);
+    return b;
+  }
+
+  function updateLibraryEmpty(error) {
+    const lib = state.library;
+    const empty = $('libraryEmpty');
+    const title = $('libraryEmptyTitle');
+    const text = $('libraryEmptyText');
+    if (error) {
+      empty.classList.remove('hidden');
+      title.textContent = 'Kütüphane alınamadı';
+      text.textContent = 'Bağlantı kurulunca liste kendiliğinden yenilenir.';
+      return;
+    }
+    const show = !lib.loading && lib.items.length === 0;
+    empty.classList.toggle('hidden', !show);
+    if (!show) return;
+    if (libraryHasFilters()) {
+      title.textContent = 'Sonuç yok';
+      text.textContent = 'Arama sözcüğünü ya da filtreleri değiştir.';
+    } else {
+      title.textContent = 'Kütüphane boş';
+      text.textContent = 'Gönder sekmesinden dosya yükle; yerel dosyası olan kayıtlar burada listelenir.';
+    }
+  }
+
+  function updateLibraryMore() {
+    const lib = state.library;
+    const more = $('libraryMore');
+    const show = !lib.done && lib.items.length > 0;
+    more.classList.toggle('hidden', !show);
+    more.disabled = lib.loading || state.offline;
+  }
+
+  async function loadLibrary(reset) {
+    if (!state.signedIn) return;
+    const lib = state.library;
+    if (lib.loading && !reset) return;
+    if (reset) {
+      lib.items = [];
+      lib.done = false;
+      lib.q = $('libSearch').value.trim();
+      $('libraryGrid').textContent = '';
+      $('libraryEmpty').classList.add('hidden');
+      for (let i = 0; i < 4; i++) $('libraryGrid').appendChild(skeletonTile());
+      $('libraryNote').textContent = '';
+      $('libraryNote').dataset.tone = '';
+    }
+    if (state.offline) {
+      $('libraryGrid').textContent = '';
+      $('libraryNote').textContent = 'Bağlantı yok; kütüphane yeniden bağlanınca yüklenecek.';
+      $('libraryNote').dataset.tone = 'error';
+      updateLibraryEmpty(true);
+      updateLibraryMore();
+      return;
+    }
+    if (lib.done) { updateLibraryMore(); return; }
+    lib.loading = true;
+    const seq = ++lib.seq;
+    const offset = lib.items.length;
+    $('libraryGrid').setAttribute('aria-busy', 'true');
+    updateLibraryMore();
+    const params = new URLSearchParams({ offset: String(offset), limit: String(PAGE_SIZE) });
+    if (lib.q) params.set('q', lib.q);
+    if (lib.type) params.set('type', lib.type);
+    if (lib.categoryId) params.set('categoryId', lib.categoryId);
+    if (lib.collectionId) params.set('collectionId', lib.collectionId);
+    try {
+      const res = await api('/phone/library?' + params.toString());
+      if (seq !== lib.seq) return;
+      if (!res.ok) throw new Error(await readError(res, 'Kütüphane alınamadı.'));
+      const items = await res.json();
+      if (seq !== lib.seq) return;
+      if (reset) $('libraryGrid').textContent = '';
+      for (const item of items) {
+        lib.items.push(item);
+        $('libraryGrid').appendChild(buildTile(item));
+      }
+      lib.done = items.length < PAGE_SIZE;
+      updateLibraryEmpty(false);
+      updateLibraryMore();
+      live(lib.items.length ? lib.items.length + ' kayıt listelendi.' : (libraryHasFilters() ? 'Sonuç yok.' : 'Kütüphane boş.'));
+    } catch (e) {
+      if (seq !== lib.seq) return;
+      if ($('libraryGrid').querySelector('.skeleton')) $('libraryGrid').textContent = '';
+      $('libraryNote').textContent = 'Kütüphane alınamadı. Bağlantı kurulunca yeniden denenecek.';
+      $('libraryNote').dataset.tone = 'error';
+      updateLibraryEmpty(true);
+    } finally {
+      if (seq === lib.seq) {
+        lib.loading = false;
+        $('libraryGrid').setAttribute('aria-busy', 'false');
+        updateLibraryMore();
+      }
+    }
+  }
+
+  // ------------------------------------------------------------- detay
+
+  function closeDetail() {
+    if ($('detail').classList.contains('hidden')) return;
+    $('detail').classList.add('hidden');
+    document.body.classList.remove('detail-open');
+    $('shell').inert = false;
+    const opener = state.detailOpener;
+    state.detailOpener = null;
+    state.detailId = '';
+    if (opener && typeof opener.focus === 'function') opener.focus();
+  }
+
+  function detailMeta(label, value) {
+    if (!value) return null;
+    const span = document.createElement('span');
+    span.textContent = label + ': ' + value;
+    return span;
+  }
+
+  async function openDetail(id, opener) {
+    if (!id || !state.signedIn) return;
+    if (state.offline) { live('Bağlantı yok; kayıt açılamıyor.'); return; }
+    state.detailId = id;
+    state.detailOpener = opener || null;
+    $('detail').classList.remove('hidden');
+    document.body.classList.add('detail-open');
+    $('shell').inert = true;
+    $('detailTitle').textContent = 'Kayıt';
+    $('detailBody').textContent = '';
+    const loading = document.createElement('p');
+    loading.className = 'note';
+    loading.textContent = 'Kayıt yükleniyor…';
+    $('detailBody').appendChild(loading);
+    $('detailBack').focus();
+    try {
+      const res = await api('/phone/library/' + encodeURIComponent(id));
+      if (state.detailId !== id) return;
+      if (!res.ok) throw new Error(await readError(res, 'Kayıt alınamadı.'));
+      const d = await res.json();
+      if (state.detailId !== id) return;
+      renderDetail(d);
+    } catch (e) {
+      if (state.detailId !== id) return;
+      $('detailBody').textContent = '';
+      const note = document.createElement('p');
+      note.className = 'note';
+      note.dataset.tone = 'error';
+      note.textContent = e && e.message !== 'unauthorized' ? 'Kayıt alınamadı.' : '';
+      if (note.textContent) $('detailBody').appendChild(note);
+    }
+  }
+
+  function renderDetail(d) {
+    const body = $('detailBody');
+    body.textContent = '';
+    const title = d.title || 'Adsız';
+    $('detailTitle').textContent = title;
+
+    if (d.kind === 'video' && d.streamUrl) {
+      const wrap = document.createElement('div');
+      wrap.className = 'detail-media';
+      const video = document.createElement('video');
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      video.src = withToken(d.streamUrl);
+      video.setAttribute('aria-label', title + ' videosu');
+      if (d.thumbUrl) video.poster = withToken(d.thumbUrl);
+      wrap.appendChild(video);
+      body.appendChild(wrap);
+    } else if (d.kind === 'audio' && d.streamUrl) {
+      const wrap = document.createElement('div');
+      wrap.className = 'detail-media audio';
+      const audio = document.createElement('audio');
+      audio.controls = true;
+      audio.preload = 'metadata';
+      audio.src = withToken(d.streamUrl);
+      audio.setAttribute('aria-label', title + ' sesi');
+      wrap.appendChild(audio);
+      body.appendChild(wrap);
+    } else if (d.kind === 'image' && d.streamUrl) {
+      const wrap = document.createElement('div');
+      wrap.className = 'detail-media';
+      const img = document.createElement('img');
+      img.src = withToken(d.streamUrl);
+      img.alt = title;
+      wrap.appendChild(img);
+      body.appendChild(wrap);
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'detail-media audio';
+      wrap.innerHTML = ICON.file;
+      wrap.querySelector('svg').style.width = '32px';
+      wrap.querySelector('svg').style.height = '32px';
+      const p = document.createElement('p');
+      p.className = 'note';
+      p.textContent = 'Bu dosya türü tarayıcıda oynatılamaz; telefona indirilebilir.';
+      wrap.appendChild(p);
+      body.appendChild(wrap);
+    }
+
+    const h = document.createElement('h2');
+    h.textContent = title;
+    body.appendChild(h);
+
+    const meta = document.createElement('div');
+    meta.className = 'detail-meta';
+    const parts = [
+      detailMeta('Tür', KIND[d.kind] || 'Dosya'),
+      detailMeta('Boyut', formatBytes(d.size)),
+      detailMeta('Tarih', formatDate(d.createdAt)),
+      detailMeta('Koleksiyon', d.collectionName),
+      detailMeta('Kategoriler', (d.categories || []).map((c) => c.name).join(', ')),
+      detailMeta('Kaynak', d.source),
+    ].filter(Boolean);
+    for (const part of parts) meta.appendChild(part);
+    body.appendChild(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'detail-actions';
+    const file = d.fileName || (title + (d.extension ? '.' + d.extension : ''));
+    if (d.streamUrl) {
+      const dl = document.createElement('a');
+      dl.className = 'btn btn-primary';
+      dl.href = withToken(d.streamUrl);
+      dl.download = file;
+      dl.dataset.net = '1';
+      dl.innerHTML = ICON.download;
+      dl.appendChild(document.createTextNode('Telefona indir'));
+      dl.addEventListener('click', () => live('Dosya telefona indiriliyor.'));
+      actions.appendChild(dl);
+    }
+    body.appendChild(actions);
+
+    if (d.note) {
+      const note = document.createElement('p');
+      note.className = 'detail-note';
+      note.textContent = d.note;
+      body.appendChild(note);
+    }
+    const path = document.createElement('p');
+    path.className = 'detail-note num';
+    path.style.fontSize = '11px';
+    path.textContent = d.fileName || '';
+    if (path.textContent) body.appendChild(path);
+    syncOfflineControls();
+  }
+
+  // ------------------------------------------------------------- transferler
+
+  function trimTrailing(s) {
+    return String(s || '').replace(/\s+$/, '');
+  }
 
   function buildTransferRow(t) {
     const st = STATUS[t.status] || { label: t.status, kind: 'idle' };
     const row = document.createElement('div');
     row.className = 'list-row';
     row.dataset.id = t.id;
-
     const grow = document.createElement('div');
     grow.className = 'grow';
 
     const name = document.createElement('div');
     name.className = 'name';
     name.textContent = t.title || t.id;
-
     const meta = document.createElement('div');
     meta.className = 'meta';
     const stamp = document.createElement('span');
@@ -535,7 +1725,6 @@
     stamp.innerHTML = ICON[t.status] || ICON.queued;
     stamp.appendChild(document.createTextNode(st.label));
     meta.appendChild(stamp);
-
     const size = formatBytes(t.size);
     if (size) {
       const s = document.createElement('span');
@@ -556,7 +1745,7 @@
       const bar = document.createElement('div');
       bar.className = 'bar';
       bar.setAttribute('role', 'progressbar');
-      bar.setAttribute('aria-label', 'İlerleme');
+      bar.setAttribute('aria-label', trimTrailing(t.title || 'İndirme') + ' ilerlemesi');
       bar.setAttribute('aria-valuemin', '0');
       bar.setAttribute('aria-valuemax', '100');
       bar.setAttribute('aria-valuenow', String(Math.round(t.progress)));
@@ -572,41 +1761,66 @@
       pct.appendChild(p);
       grow.appendChild(pct);
     }
-
     row.appendChild(grow);
 
     if (t.status === 'completed' && t.fileId) {
-      const btn = document.createElement('button');
-      btn.className = 'btn';
-      btn.type = 'button';
-      btn.dataset.action = 'download';
-      btn.dataset.id = t.id;
-      btn.textContent = 'Telefona indir';
-      row.appendChild(btn);
+      const dl = document.createElement('a');
+      dl.className = 'btn';
+      dl.href = '/phone/file/' + encodeURIComponent(t.fileId) + '?token=' + encodeURIComponent(token());
+      dl.download = t.title || 'dosya';
+      dl.dataset.net = '1';
+      dl.innerHTML = ICON.download;
+      dl.appendChild(document.createTextNode('Telefona indir'));
+      dl.setAttribute('aria-label', trimTrailing(t.title || 'Dosya') + ' dosyasını telefona indir');
+      dl.addEventListener('click', (e) => {
+        if (state.offline) { e.preventDefault(); return; }
+        live('Dosya telefona indiriliyor.');
+      });
+      row.appendChild(dl);
     }
     return row;
   }
 
-  function renderTransfers(list) {
+  const TRANSFER_EMPTY = {
+    all: ['Henüz transfer yok', 'Gönder sekmesinden bir bağlantı ya da dosya gönderdiğinde burada görünür.'],
+    active: ['Süren transfer yok', 'PC\'de süren bir indirme yok. Yeni gönderiler burada izlenir.'],
+    completed: ['Tamamlanan transfer yok', 'Biten indirmeler burada "Telefona indir" ile alınabilir.'],
+  };
+
+  function renderTransfers() {
+    const rows = state.transfers.rows;
+    const filter = state.transfers.filter;
+    const filtered = rows.filter((t) => {
+      if (filter === 'completed') return t.status === 'completed';
+      if (filter === 'active') return t.status !== 'completed';
+      return true;
+    });
+    const key = filter + '|' + JSON.stringify(filtered);
+    if (key === state.transfers.key) return;
+    state.transfers.key = key;
     const box = $('transferList');
-    const key = JSON.stringify(list);
-    if (key === transfersRaw) return;
-    transfersRaw = key;
     box.textContent = '';
-    if (!list.length) {
+    document.querySelectorAll('#transferChips .chip').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.filter === filter));
+    });
+    if (!filtered.length) {
       box.classList.add('hidden');
       $('transferEmpty').classList.remove('hidden');
+      const msg = TRANSFER_EMPTY[filter] || TRANSFER_EMPTY.all;
+      $('transferEmptyTitle').textContent = msg[0];
+      $('transferEmptyText').textContent = msg[1];
       return;
     }
     box.classList.remove('hidden');
     $('transferEmpty').classList.add('hidden');
     const frag = document.createDocumentFragment();
-    for (const t of list) frag.appendChild(buildTransferRow(t));
+    for (const t of filtered) frag.appendChild(buildTransferRow(t));
     box.appendChild(frag);
+    syncOfflineControls();
   }
 
   async function loadTransfers() {
-    if (!signedIn) return;
+    if (!state.signedIn || state.offline) return;
     const box = $('transferList');
     box.setAttribute('aria-busy', 'true');
     try {
@@ -615,366 +1829,165 @@
         if (res.status !== 401) live('Transferler alınamadı.');
         return;
       }
-      renderTransfers(await res.json());
+      state.transfers.rows = await res.json();
+      renderTransfers();
     } catch (e) {
-      /* ağ hatası: son liste kalır */
+      /* ağ hatası: son liste kalır, bant durumu söyler */
     } finally {
       box.setAttribute('aria-busy', 'false');
     }
   }
 
-  async function downloadToPhone(id, title) {
-    const btn = document.querySelector('button[data-action="download"][data-id="' + CSS.escape(id) + '"]');
-    if (btn) { btn.disabled = true; btn.textContent = 'İndiriliyor…'; }
-    try {
-      const res = await api('/phone/file/' + encodeURIComponent(id));
-      if (!res.ok) {
-        live(await readError(res, 'Dosya indirilemedi.'));
-        return;
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = title || 'dosya';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      live('Dosya telefona indiriliyor.');
-    } catch (e) {
-      live('Dosya indirilemedi.');
-    } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Telefona indir'; }
-    }
-  }
-
-  // ---------------------------------------------------------- gönder: link
-
-  function resetFormats(message) {
-    formatList = [];
-    plainFile = false;
-    formatState = 'idle';
-    $('formatField').classList.add('hidden');
-    $('formatSelect').textContent = '';
-    $('formatNote').textContent = message || '';
-    $('formatNote').dataset.tone = '';
-    syncSend();
-  }
-
-  function syncSend() {
-    const hasUrl = $('urlInput').value.trim().length > 0;
-    $('sendBtn').disabled =
-      sendBusy || !hasUrl || (formatState !== 'ok' && formatState !== 'plain');
-  }
-
-  function fillFormats(list) {
-    formatList = list;
-    const select = $('formatSelect');
-    select.textContent = '';
-    for (const f of list) {
-      const opt = document.createElement('option');
-      opt.value = f.id;
-      const size = formatBytes(f.filesize);
-      opt.textContent = f.label + (size ? ' · ' + size : '');
-      select.appendChild(opt);
-    }
-    select.value = list[0].id;
-    $('formatField').classList.remove('hidden');
-    formatState = 'ok';
-    syncSend();
-  }
-
-  async function loadFormats() {
-    const url = $('urlInput').value.trim();
-    resetFormats('');
-    if (!/^https?:\/\//i.test(url)) {
-      if (url) $('formatNote').textContent = 'Bağlantı http:// ya da https:// ile başlamalı.';
-      return;
-    }
-    if (formatsAbort) formatsAbort.abort();
-    formatsAbort = new AbortController();
-    formatState = 'loading';
-    syncSend();
-    $('formatNote').textContent = 'Formatlar getiriliyor…';
-    try {
-      const res = await api('/phone/formats?url=' + encodeURIComponent(url), {
-        signal: formatsAbort.signal,
-      });
-      if (url !== $('urlInput').value.trim()) return;
-      if (!res.ok) {
-        formatState = 'error';
-        $('formatNote').textContent = await readError(res, 'Formatlar alınamadı.');
-        $('formatNote').dataset.tone = 'error';
-        live($('formatNote').textContent);
-        syncSend();
-        return;
-      }
-      const list = await res.json();
-      if (!Array.isArray(list) || list.length === 0) {
-        // Düz dosya: format kavramı yok, doğrudan indirilir.
-        plainFile = true;
-        formatState = 'plain';
-        $('formatNote').textContent = 'Düz dosya bağlantısı: format seçimi yok.';
-        syncSend();
-        return;
-      }
-      fillFormats(list);
-      $('formatNote').textContent = 'Kalite seçildi; varsayılan en iyi kalitedir.';
-    } catch (e) {
-      if (e && e.name === 'AbortError') return;
-      if (token()) {
-        formatState = 'error';
-        $('formatNote').textContent = 'Formatlar alınamadı. Bağlantıyı kontrol edin.';
-        $('formatNote').dataset.tone = 'error';
-        syncSend();
-      }
-    }
-  }
-
-  async function sendUrl() {
-    const url = $('urlInput').value.trim();
-    if (!url || sendBusy) return;
-    const body = { url };
-    if (!plainFile && formatList.length) body.formatId = $('formatSelect').value;
-    sendBusy = true;
-    syncSend();
-    $('sendNote').textContent = 'Gönderiliyor…';
-    try {
-      const res = await api('/phone/url', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const message = await readError(res, 'Gönderilemedi.');
-        $('sendNote').textContent = message;
-        live(message);
-        return;
-      }
-      $('sendNote').textContent = 'PC\'ye gönderildi. Transferler sekmesinde izleyin.';
-      live('Bağlantı PC\'ye gönderildi.');
-      $('urlInput').value = '';
-      resetFormats('');
-      await loadTransfers();
-      selectTab('transfers');
-    } catch (e) {
-      if (token()) {
-        $('sendNote').textContent = 'PC\'ye ulaşılamadı.';
-        live('PC\'ye ulaşılamadı.');
-      }
-    } finally {
-      sendBusy = false;
-      syncSend();
-    }
-  }
-
-  // ---------------------------------------------------------- gönder: dosya
-
-  function addUploadRow(file) {
-    const row = document.createElement('div');
-    row.className = 'file-line';
-    row.dataset.id = file.id;
-
-    const grow = document.createElement('div');
-    grow.className = 'grow';
-    const name = document.createElement('div');
-    name.className = 'name';
-    name.textContent = file.name;
-    const meta = document.createElement('div');
-    meta.className = 'tiny';
-    meta.textContent = formatBytes(file.size) || '';
-    const bar = document.createElement('div');
-    bar.className = 'bar';
-    const fill = document.createElement('i');
-    bar.appendChild(fill);
-    const pct = document.createElement('div');
-    pct.className = 'tiny num';
-    pct.textContent = '%0';
-    grow.appendChild(name);
-    grow.appendChild(meta);
-    grow.appendChild(bar);
-    grow.appendChild(pct);
-
-    const cancel = document.createElement('button');
-    cancel.className = 'btn btn-quiet';
-    cancel.type = 'button';
-    cancel.textContent = 'İptal';
-    cancel.dataset.cancel = file.id;
-
-    row.appendChild(grow);
-    row.appendChild(cancel);
-    $('uploadList').classList.remove('hidden');
-    $('uploadList').appendChild(row);
-    return { row, fill, pct, cancel };
-  }
-
-  function updateUploadRow(ui, percent, text, kind) {
-    if (ui.fill) ui.fill.style.width = Math.max(0, Math.min(100, percent)) + '%';
-    if (ui.pct) ui.pct.textContent = '%' + Math.round(percent);
-    if (text) {
-      const meta = ui.row.querySelector('.tiny:not(.num)');
-      if (meta) meta.textContent = text;
-    }
-    if (kind) ui.row.querySelector('.bar').dataset.kind = kind;
-  }
-
-  function uploadOne(file) {
-    return new Promise((resolve) => {
-      const xhr = new XMLHttpRequest();
-      currentXhr = xhr;
-      xhr.open('POST', '/phone/upload');
-      xhr.setRequestHeader('authorization', 'Bearer ' + token());
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) updateUploadRow(file.ui, (e.loaded / e.total) * 100);
-      };
-      xhr.onload = () => {
-        currentXhr = null;
-        let result = null;
-        try {
-          const body = JSON.parse(xhr.responseText);
-          result = Array.isArray(body) ? body[0] : null;
-        } catch (e) { /* ayrıştırılamadı */ }
-        if (xhr.status === 401) {
-          signOut('Bu cihazın erişimi kaldırılmış.');
-          resolve({ canceled: true });
-          return;
-        }
-        if (xhr.status >= 200 && xhr.status < 300 && result && result.status === 'completed') {
-          updateUploadRow(file.ui, 100, 'PC\'ye kaydedildi', 'ok');
-          file.ui.cancel.remove();
-          resolve({ ok: true });
-        } else {
-          const msg = (result && result.error) || 'Yükleme başarısız (HTTP ' + xhr.status + ').';
-          updateUploadRow(file.ui, 100, msg, 'error');
-          resolve({ error: msg });
-        }
-      };
-      xhr.onerror = () => {
-        currentXhr = null;
-        updateUploadRow(file.ui, 0, 'Bağlantı koptu.', 'error');
-        resolve({ error: 'network' });
-      };
-      xhr.onabort = () => {
-        currentXhr = null;
-        updateUploadRow(file.ui, 0, 'İptal edildi.', 'error');
-        file.ui.cancel.remove();
-        resolve({ canceled: true });
-      };
-      const fd = new FormData();
-      fd.append('file', file.file, file.file.name);
-      file.ui.cancel.onclick = () => {
-        file.canceled = true;
-        if (currentXhr && currentXhr === xhr) xhr.abort();
-      };
-      xhr.send(fd);
-    });
-  }
-
-  async function runUploads(files) {
-    if (uploading) {
-      live('Yükleme sürerken yeni dosya eklenemez; bitince yeniden seçin.');
-      return;
-    }
-    uploading = true;
-    pendingUploads = files.map((file) => {
-      const entry = {
-        id: Math.random().toString(36).slice(2),
-        file,
-        canceled: false,
-      };
-      return entry;
-    });
-    for (const entry of pendingUploads) {
-      entry.ui = addUploadRow({ id: entry.id, name: entry.file.name, size: entry.file.size });
-    }
-    for (const entry of pendingUploads) {
-      if (entry.canceled) continue;
-      await uploadOne(entry);
-    }
-    uploading = false;
-    currentXhr = null;
-    pendingUploads = [];
-    await loadTransfers();
-    live('Dosya yüklemesi bitti.');
-  }
-
-  // ---------------------------------------------------------- sekmeler
-
-  function selectTab(tab) {
-    currentTab = tab;
-    const send = tab === 'send';
-    $('tabSendBtn').setAttribute('aria-selected', String(send));
-    $('tabTransfersBtn').setAttribute('aria-selected', String(!send));
-    $('tabSend').classList.toggle('hidden', !send);
-    $('tabTransfers').classList.toggle('hidden', send);
-    if (!send) void loadTransfers();
-  }
-
-  // ---------------------------------------------------------- döngü
-
-  function startPolling() {
-    if (polling) return;
-    polling = true;
-    setInterval(async () => {
-      if (document.hidden || !signedIn) return;
-      await refreshState();
-      await loadTransfers();
-    }, POLL_MS);
-  }
-
-  // ---------------------------------------------------------- olaylar
+  // ------------------------------------------------------------- olaylar
 
   $('pairForm').addEventListener('submit', submitPair);
+
   $('tabSendBtn').addEventListener('click', () => selectTab('send'));
+  $('tabLibraryBtn').addEventListener('click', () => selectTab('library'));
   $('tabTransfersBtn').addEventListener('click', () => selectTab('transfers'));
-  $('refreshBtn').addEventListener('click', () => { transfersRaw = ''; void loadTransfers(); });
+
+  $('tabs').addEventListener('keydown', (e) => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    if (!state.signedIn) return;
+    e.preventDefault();
+    const order = ['send', 'library', 'transfers'];
+    const dir = e.key === 'ArrowRight' ? 1 : -1;
+    const at = order.indexOf(state.tab);
+    const next = order[(at + dir + order.length) % order.length];
+    selectTab(next);
+    $({ send: 'tabSendBtn', library: 'tabLibraryBtn', transfers: 'tabTransfersBtn' }[next]).focus();
+  });
+
   $('sendBtn').addEventListener('click', sendUrl);
 
   $('urlInput').addEventListener('input', () => {
-    clearTimeout(formatTimer);
+    clearTimeout(state.formatTimer);
     $('sendNote').textContent = '';
     const url = $('urlInput').value.trim();
     resetFormats('');
     if (!url) return;
-    formatTimer = setTimeout(loadFormats, 700);
+    state.formatTimer = setTimeout(() => { void loadFormats(); }, 700);
   });
 
+  $('filePick').addEventListener('click', () => { $('fileInput').click(); });
   $('fileInput').addEventListener('change', (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = '';
-    if (files.length) void runUploads(files);
+    enqueueFiles(files);
   });
-  $('filePick').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      $('fileInput').click();
+
+  $('uploadList').addEventListener('click', (e) => {
+    const cancel = e.target.closest('button[data-cancel]');
+    if (cancel) { cancelUpload(cancel.dataset.cancel); return; }
+    const open = e.target.closest('button[data-open-item]');
+    if (open) {
+      void openDetail(open.dataset.openItem, open);
     }
   });
 
-  $('transferList').addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-action="download"]');
+  let searchTimer = 0;
+  $('libSearch').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { void loadLibrary(true); }, 300);
+  });
+
+  $('typeChips').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-type]');
     if (!btn) return;
-    const t = (JSON.parse(transfersRaw || '[]') || []).find((x) => x.id === btn.dataset.id);
-    void downloadToPhone(btn.dataset.id, t ? t.title : 'dosya');
+    state.library.type = btn.dataset.type || '';
+    syncFilterChips();
+    void loadLibrary(true);
   });
 
-  // ---------------------------------------------------------- açılış
+  function onFilterChip(ev) {
+    const btn = ev.target.closest('button[data-action]');
+    if (!btn) return;
+    const value = btn.dataset.value || '';
+    if (btn.dataset.action === 'category') {
+      state.library.categoryId = state.library.categoryId === value ? '' : value;
+    } else {
+      state.library.collectionId = state.library.collectionId === value ? '' : value;
+    }
+    syncFilterChips();
+    void loadLibrary(true);
+  }
+  $('categoryChips').addEventListener('click', onFilterChip);
+  $('collectionChips').addEventListener('click', onFilterChip);
 
-  (async function boot() {
-    const hashCode = pairCodeFromHash();
-    if (hashCode) {
-      $('pairCode').value = hashCode;
-      showPairing('');
-      history.replaceState(null, '', '/pair');
+  $('libraryGrid').addEventListener('click', (e) => {
+    const tile = e.target.closest('button[data-item-id]');
+    if (!tile) return;
+    void openDetail(tile.dataset.itemId, tile);
+  });
+
+  $('libraryMore').addEventListener('click', () => { void loadLibrary(false); });
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting && !state.library.loading && !state.library.done && state.library.items.length) {
+          void loadLibrary(false);
+        }
+      }
+    }, { rootMargin: '240px' });
+    io.observe($('libraryMore'));
+  }
+
+  $('transferChips').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-filter]');
+    if (!btn) return;
+    state.transfers.filter = btn.dataset.filter || 'all';
+    renderTransfers();
+  });
+
+  $('detailBack').addEventListener('click', closeDetail);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('detail').classList.contains('hidden')) {
+      e.preventDefault();
+      closeDetail();
       return;
     }
-    if (!token()) {
+    if (e.key === 'Tab' && !$('detail').classList.contains('hidden')) {
+      const focusable = $('detail').querySelectorAll('button, a[href], audio[controls], video[controls]');
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && state.signedIn) {
+      if (state.pollTimer) clearTimeout(state.pollTimer);
+      startStatePolling();
+    }
+  });
+
+  setInterval(() => {
+    if (!document.hidden && state.signedIn && !state.offline && state.tab === 'transfers') {
+      void loadTransfers();
+    }
+  }, 2000);
+
+  // ------------------------------------------------------------- açılış
+
+  (function boot() {
+    const code = pairCodeFromHash();
+    if (code) {
       showPairing('');
+      void autoPair(code);
       return;
     }
-    signedIn = true;
-    await enterApp();
+    if (token()) {
+      void enterApp();
+      return;
+    }
+    showPairing('');
   })();
 })();
 </script>

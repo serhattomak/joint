@@ -57,7 +57,9 @@ pub fn run() {
       phone::phone_access_status,
       phone::phone_access_set_enabled,
       phone::phone_access_pair_info,
+      phone::phone_access_pair_status,
       phone::phone_access_devices,
+      phone::phone_access_rename_device,
       phone::phone_access_revoke,
       settings::get_download_dir,
       similarity::dedupe_candidates,
@@ -163,6 +165,8 @@ pub fn run() {
       if let Ok(dir) = settings::get_download_dir(app.handle().clone()) {
         let _ = app.asset_protocol_scope().allow_directory(&dir, true);
       }
+      // Önceki süreçten kalan parçalı yükleme artıkları (oturumlar bellekte).
+      phone::cleanup_orphan_parts(app.handle());
       tauri::async_runtime::spawn(collect::run_bridge(app.handle().clone()));
       // Telefon işlerinin ilerlemesi DB'ye bu dinleyiciden yazılır (masaüstü
       // İndirme Yöneticisi kapalıyken de telefon listesi canlı kalır).

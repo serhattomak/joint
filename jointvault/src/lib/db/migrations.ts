@@ -179,6 +179,12 @@ export const MIGRATIONS: Migration[] = [
     statements: ['ALTER TABLE downloads ADD COLUMN source TEXT'],
     ignore: /duplicate column name/i,
   },
+  {
+    version: 12,
+    description: 'kayıt kaynağı (telefon arşivi)',
+    statements: ['ALTER TABLE items ADD COLUMN source TEXT'],
+    ignore: /duplicate column name/i,
+  },
 ];
 
 /** Sürümü `current` olan bir arşivden sonra uygulanacak göçleri sırayla döndürür. */

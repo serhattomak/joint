@@ -12,13 +12,14 @@
 //
 // Mobil sayfa gömülüdür (`include_str!`): ayrı bir asset hattı kurulmaz.
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::{DefaultBodyLimit, Multipart, Path as UrlPath, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
+use mdns_sd::{ServiceDaemon, ServiceInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -30,6 +31,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Listener, Manager};
 use tokio::sync::watch;
+use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::UnicodeNormalization;
 
 /// Köprünün portu; Host kapısı bu portla eşleşen adları kabul eder.
 pub(crate) const BRIDGE_PORT: u16 = 48120;
@@ -42,6 +45,16 @@ const CODE_TTL: Duration = Duration::from_secs(120);
 const MAX_PAIR_FAILURES: u32 = 10;
 /// Cihazın "son görüldü" damgası en fazla bu sıklıkla diske yazılır.
 const LAST_SEEN_WRITE_MS: u64 = 60_000;
+/// LAN'da yayınlanan kararlı ad. QR bu adı kullanır; yayın kurulamazsa IP'ye düşer.
+pub(crate) const MDNS_HOST: &str = "jointvault.local";
+const MDNS_SERVICE: &str = "_http._tcp.local.";
+const MDNS_INSTANCE: &str = "JointVault";
+const MDNS_FULLNAME: &str = "JointVault._http._tcp.local.";
+/// Parçalı yükleme: tek istekte gelen parça ve toplam boyut sınırları.
+const MAX_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+const MAX_UPLOAD_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+/// Yarım kalan parçalı oturum bellekte bu süre sonra temizlenir.
+const UPLOAD_SESSION_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 const PHONE_HTML: &str = include_str!("phone_page.html");
 
 // --------------------------------------------------------------- ayarlar
@@ -106,14 +119,104 @@ pub(crate) fn lan_url() -> Option<String> {
     lan_ip().map(|ip| format!("http://{ip}:{BRIDGE_PORT}"))
 }
 
+// ------------------------------------------------------------------ mDNS
+
+struct MdnsState {
+    daemon: Option<ServiceDaemon>,
+    error: Option<String>,
+}
+
+static MDNS: Mutex<MdnsState> = Mutex::new(MdnsState {
+    daemon: None,
+    error: None,
+});
+
+fn mdns_lock() -> std::sync::MutexGuard<'static, MdnsState> {
+    MDNS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Yayın açıkken "jointvault.local" adını LAN'a duyurur. Idempotenttir: ikinci
+/// çağrı yeni daemon açmaz. Yayın kurulamazsa hata saklanır; QR IP'ye düşer.
+pub(crate) fn sync_mdns(enabled: bool) {
+    let mut state = mdns_lock();
+    if !enabled {
+        if let Some(daemon) = state.daemon.take() {
+            let _ = daemon.unregister(MDNS_FULLNAME);
+            let _ = daemon.shutdown();
+        }
+        state.error = None;
+        return;
+    }
+    if state.daemon.is_some() {
+        return;
+    }
+    let Some(ip) = lan_ip() else {
+        state.error = Some("LAN adresi bulunamadı.".to_string());
+        return;
+    };
+    let started = ServiceDaemon::new()
+        .map_err(|e| format!("mDNS başlatılamadı: {e}"))
+        .and_then(|daemon| {
+            let info = ServiceInfo::new(
+                MDNS_SERVICE,
+                MDNS_INSTANCE,
+                &format!("{MDNS_HOST}."),
+                ip.to_string(),
+                BRIDGE_PORT,
+                &[] as &[(&str, &str)],
+            )
+            .map_err(|e| format!("mDNS kaydı kurulamadı: {e}"))?;
+            daemon
+                .register(info.enable_addr_auto())
+                .map_err(|e| format!("mDNS yayını başlamadı: {e}"))?;
+            Ok(daemon)
+        });
+    match started {
+        Ok(daemon) => {
+            state.daemon = Some(daemon);
+            state.error = None;
+            log::info!("mDNS yayını açık: {MDNS_HOST}:{BRIDGE_PORT}");
+        }
+        Err(e) => {
+            log::warn!("{e}");
+            state.error = Some(e);
+        }
+    }
+}
+
+fn mdns_active() -> bool {
+    let state = mdns_lock();
+    state.daemon.is_some()
+}
+
+fn mdns_error() -> Option<String> {
+    mdns_lock().error.clone()
+}
+
+/// Eşleşme adresinin tabanı: yayın açıksa mDNS adı, değilse LAN IP'si.
+fn pair_base_url() -> Option<String> {
+    if mdns_active() {
+        Some(format!("http://{MDNS_HOST}:{BRIDGE_PORT}"))
+    } else {
+        lan_url()
+    }
+}
+
 /// Host izinli listede mi? DNS-rebinding koruması budur: yabancı bir alan adı
 /// bu adrese çözülse bile `Host` başlığı listede olmadığı için reddedilir.
+/// mDNS adı yalnız erişim açıkken listeye girer.
 pub(crate) fn host_allowed(host: &str, enabled: bool, lan: Option<IpAddr>) -> bool {
     let h = host.trim().to_ascii_lowercase();
     if h == format!("127.0.0.1:{BRIDGE_PORT}") || h == format!("localhost:{BRIDGE_PORT}") {
         return true;
     }
-    enabled && lan.map(|ip| h == format!("{ip}:{BRIDGE_PORT}")).unwrap_or(false)
+    if !enabled {
+        return false;
+    }
+    if h == format!("{MDNS_HOST}:{BRIDGE_PORT}") {
+        return true;
+    }
+    lan.map(|ip| h == format!("{ip}:{BRIDGE_PORT}")).unwrap_or(false)
 }
 
 /// İsteğin Host başlığı bu kurulum için geçerli mi?
@@ -144,6 +247,17 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+}
+
+/// Medya öğeleri (`<video>`, `<audio>`, `<img>`, indirme bağlantısı) istek
+/// başlığına Bearer ekleyemez; bu üç GET ucunda token sorgudan da kabul edilir.
+/// Yalnızca okuma uçlarıdır ve Host/Origin kapıları aynen uygulanır.
+fn query_token(params: &HashMap<String, String>) -> Option<&str> {
+    params
+        .get("token")
+        .map(String::as_str)
         .map(str::trim)
         .filter(|t| !t.is_empty())
 }
@@ -395,6 +509,14 @@ fn unauthorized() -> Response {
 /// Cihaz token'ı + Host + Origin kapıları birlikte. Eklenti token'ı buradan
 /// geçemez (cihaz listesinde özeti yoktur) — kapsam ayrımı budur.
 fn authorize(app: &AppHandle, headers: &HeaderMap) -> Result<StoredDevice, Response> {
+    authorize_with(app, headers, None)
+}
+
+fn authorize_with(
+    app: &AppHandle,
+    headers: &HeaderMap,
+    token_query: Option<&str>,
+) -> Result<StoredDevice, Response> {
     if !host_ok(app, headers) {
         return Err(err(StatusCode::FORBIDDEN, "Bu adres için erişim kapalı."));
     }
@@ -403,7 +525,8 @@ fn authorize(app: &AppHandle, headers: &HeaderMap) -> Result<StoredDevice, Respo
             return Err(err(StatusCode::FORBIDDEN, "İstek kaynağı doğrulanamadı."));
         }
     }
-    let Some(token) = bearer(headers) else {
+    let token = bearer(headers).or(token_query);
+    let Some(token) = token else {
         return Err(unauthorized());
     };
     let devices = read_devices(app);
@@ -444,6 +567,19 @@ pub(crate) fn router() -> Router<AppHandle> {
         .route("/phone/formats", get(formats))
         .route("/phone/transfers", get(transfers))
         .route("/phone/file/{id}", get(file))
+        .route("/phone/taxonomy", get(taxonomy))
+        .route("/phone/library", get(library))
+        .route("/phone/library/{id}", get(library_detail))
+        .route("/phone/thumb/{id}", get(thumb))
+        .route("/phone/media/{id}", get(media))
+        .route("/phone/upload/init", post(upload_init))
+        .route(
+            "/phone/upload/{upload_id}",
+            put(upload_chunk)
+                .head(upload_head)
+                .layer(DefaultBodyLimit::max(MAX_CHUNK_BYTES)),
+        )
+        .route("/phone/upload/{upload_id}/complete", post(upload_complete))
 }
 
 async fn page(State(app): State<AppHandle>, headers: HeaderMap) -> Response {
@@ -601,8 +737,114 @@ pub(crate) fn safe_upload_name(raw: &str) -> String {
     name
 }
 
+// ------------------------------------------------------- arama / tür / sayfa
+
+/// `search-text.ts` ile aynı normalizasyon: Türkçe küçültme (I→ı, İ→i) +
+/// NFD aksan katlama. Telefon arşivine düşen başlıklar masaüstü aramasında
+/// bulunabilsin diye `items.search_text` bu metinle yazılır.
+pub(crate) fn normalize_search_text(parts: &[&str]) -> String {
+    let joined = parts
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut lowered = String::with_capacity(joined.len());
+    for ch in joined.chars() {
+        match ch {
+            'I' => lowered.push('ı'),
+            'İ' => lowered.push('i'),
+            _ => lowered.extend(ch.to_lowercase()),
+        }
+    }
+    lowered
+        .nfd()
+        .filter(|c| !is_combining_mark(*c))
+        // NFD ç/ş/ğ/ö/ü/â vb. aksanları çözer; Türkçe noktasız 'ı' çözülmez
+        // (search-text.ts'teki TR_FOLD ile aynı). Tam eşleşme için açıkça katla.
+        .map(|c| match c {
+            'ç' => 'c',
+            'ğ' => 'g',
+            'ı' => 'i',
+            'ö' => 'o',
+            'ş' => 's',
+            'ü' => 'u',
+            'â' => 'a',
+            'î' => 'i',
+            'û' => 'u',
+            _ => c,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn escape_like(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+/// Kütüphane türü dosya uzantısından türetilir; `items` tablosunda tür kolonu
+/// yoktur (masaüstü de türü yoldan çıkarır).
+pub(crate) fn kind_for_path(path: &str) -> &'static str {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "mp4" | "m4v" | "mkv" | "webm" | "mov" | "avi" | "ts" | "flv" | "wmv" => "video",
+        "mp3" | "m4a" | "aac" | "wav" | "flac" | "ogg" | "opus" => "audio",
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "avif" | "bmp" | "tiff" | "tif" => "image",
+        _ => "other",
+    }
+}
+
+const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "mkv", "webm", "mov", "avi", "ts", "flv", "wmv"];
+const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"];
+const IMAGE_EXTS: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "tiff", "tif",
+];
+
+/// Tür filtresinin SQL parçası. Uzantı listeleri `kind_for_path` ile aynı
+/// olmalıdır; "other" bilinen tüm uzantıların tümleyenidir.
+fn kind_sql(kind: &str) -> Option<String> {
+    let any = |exts: &[&str]| -> String {
+        exts.iter()
+            .map(|e| format!("LOWER(i.local_path) LIKE '%.{e}'"))
+            .collect::<Vec<_>>()
+            .join(" OR ")
+    };
+    match kind {
+        "video" => Some(format!("({})", any(VIDEO_EXTS))),
+        "audio" => Some(format!("({})", any(AUDIO_EXTS))),
+        "image" => Some(format!("({})", any(IMAGE_EXTS))),
+        "other" => Some(format!(
+            "NOT ({})",
+            [VIDEO_EXTS, AUDIO_EXTS, IMAGE_EXTS]
+                .iter()
+                .map(|l| format!("({})", any(l)))
+                .collect::<Vec<_>>()
+                .join(" OR ")
+        )),
+        _ => None,
+    }
+}
+
+/// Sayfalama sınırları: negatif offset 0'a, limit 1..=100'e çekilir. Varsayılan
+/// 48, masaüstü ızgarasıyla aynı ritim.
+pub(crate) fn page_bounds(offset: Option<i64>, limit: Option<i64>) -> (i64, i64) {
+    let offset = offset.unwrap_or(0).max(0);
+    let limit = limit.unwrap_or(48).clamp(1, 100);
+    (offset, limit)
+}
+
 struct UploadResult {
     id: Option<String>,
+    item_id: Option<String>,
     filename: String,
     size: u64,
     status: &'static str,
@@ -617,35 +859,15 @@ async fn upload(State(app): State<AppHandle>, headers: HeaderMap, mut multipart:
     if let Err(e) = require_enabled(&app) {
         return e;
     }
-    let dir = match crate::settings::get_download_dir(app.clone()) {
-        Ok(dir) => phone_target(Path::new(&dir)),
-        Err(e) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("İndirme klasörü açılamadı: {e}"),
-            )
-        }
-    };
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &format!("Telefon klasörü açılamadı: {e}"),
-        );
-    }
-    let dir = match dir.canonicalize() {
+    let dir = match upload_dir(&app) {
         Ok(d) => d,
-        Err(e) => {
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                &format!("Telefon klasörü hazırlanamadı: {e}"),
-            )
-        }
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e),
     };
-    if let Err(e) = crate::paths::ensure_allowed(&app, &dir) {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, &e);
-    }
 
     let mut results: Vec<UploadResult> = Vec::new();
+    // Opsiyonel koleksiyon alanı dosyalardan önce/sonra gelebilir; sayfa onu
+    // metin alanı olarak gönderir. Yoksa arşiv kaydı koleksiyonsuz açılır.
+    let mut collection_id: Option<String> = None;
     loop {
         let field = match multipart.next_field().await {
             Ok(Some(f)) => f,
@@ -657,11 +879,23 @@ async fn upload(State(app): State<AppHandle>, headers: HeaderMap, mut multipart:
                 )
             }
         };
-        let Some(raw_name) = field.file_name().map(str::to_string) else {
+        let field_name = field.name().map(str::to_string);
+        let raw_name = field.file_name().map(str::to_string);
+        let Some(raw_name) = raw_name else {
+            if field_name.as_deref() == Some("collectionId") {
+                if let Ok(bytes) = field.bytes().await {
+                    collection_id = String::from_utf8(bytes.to_vec())
+                        .ok()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                }
+            }
             continue;
         };
         let filename = safe_upload_name(&raw_name);
-        results.push(save_upload(&app, &device, &dir, &filename, field).await);
+        results.push(
+            save_upload(&app, &device, &dir, &filename, collection_id.clone(), field).await,
+        );
     }
 
     Json(
@@ -670,6 +904,7 @@ async fn upload(State(app): State<AppHandle>, headers: HeaderMap, mut multipart:
             .map(|r| {
                 json!({
                     "id": r.id,
+                    "itemId": r.item_id,
                     "filename": r.filename,
                     "size": r.size,
                     "status": r.status,
@@ -686,10 +921,12 @@ async fn save_upload(
     device: &StoredDevice,
     dir: &Path,
     filename: &str,
+    collection_id: Option<String>,
     mut field: axum::extract::multipart::Field<'_>,
 ) -> UploadResult {
     let fail = |filename: &str, error: String| UploadResult {
         id: None,
+        item_id: None,
         filename: filename.to_string(),
         size: 0,
         status: "error",
@@ -731,6 +968,14 @@ async fn save_upload(
             return fail(filename, format!("Yükleme yarıda kaldı: {e}"));
         }
     } {
+        if size.saturating_add(chunk.len() as u64) > MAX_UPLOAD_BYTES {
+            drop(file);
+            let _ = tokio::fs::remove_file(&part).await;
+            return fail(
+                filename,
+                "Dosya çok büyük: tek dosya sınırı 32 GB.".to_string(),
+            );
+        }
         if let Err(e) = tokio::io::AsyncWriteExt::write_all(&mut file, &chunk).await {
             drop(file);
             let _ = tokio::fs::remove_file(&part).await;
@@ -773,24 +1018,10 @@ async fn save_upload(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| filename.to_string());
-    let id = uuid::Uuid::new_v4().simple().to_string();
-    match db_insert(
-        app,
-        &DownloadRowInput {
-            id: id.clone(),
-            url: "telefon://yukleme".to_string(),
-            filename: final_name.clone(),
-            destination_path: target.to_string_lossy().to_string(),
-            file_size: size,
-            downloaded_size: size,
-            status: "completed".to_string(),
-            source: Some(format!("telefon:{}", device.name)),
-        },
-    )
-    .await
-    {
-        Ok(()) => UploadResult {
-            id: Some(id),
+    match register_saved_file(app, device, &target, &final_name, size, collection_id).await {
+        Ok(saved) => UploadResult {
+            id: Some(saved.id),
+            item_id: saved.item_id,
             filename: final_name,
             size,
             status: "completed",
@@ -798,6 +1029,7 @@ async fn save_upload(
         },
         Err(e) => UploadResult {
             id: None,
+            item_id: None,
             filename: final_name,
             size,
             status: "error",
@@ -808,6 +1040,551 @@ async fn save_upload(
 }
 
 static UPLOAD_LOCK: Mutex<()> = Mutex::new(());
+
+// ------------------------------------------------------- parçalı yükleme
+//
+// Kırılan yükleme baştan başlamaz: dosya `.jv-part` altında kalır, istemci
+// `HEAD` ile nerede kaldığını öğrenir ve `PUT ?offset=` ile devam eder. Eski
+// multipart yol (`/phone/upload`) aynen duruyor; iki yol da aynı arşiv kaydını
+// ve aynı ad çakışması kuralını kullanır.
+
+struct UploadSession {
+    device_id: String,
+    filename: String,
+    target: PathBuf,
+    part: PathBuf,
+    size: u64,
+    received: u64,
+    collection_id: Option<String>,
+    updated_at: u64,
+}
+
+static SESSIONS: OnceLock<tokio::sync::Mutex<HashMap<String, UploadSession>>> = OnceLock::new();
+
+fn sessions() -> &'static tokio::sync::Mutex<HashMap<String, UploadSession>> {
+    SESSIONS.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()))
+}
+
+/// Yarım kalan oturumlar: parça dosyası ve bellek kaydı birlikte silinir.
+fn sweep_sessions(map: &mut HashMap<String, UploadSession>, now: u64) {
+    let stale: Vec<String> = map
+        .iter()
+        .filter(|(_, s)| now.saturating_sub(s.updated_at) > UPLOAD_SESSION_TTL_MS)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in stale {
+        if let Some(s) = map.remove(&id) {
+            let _ = std::fs::remove_file(&s.part);
+        }
+    }
+}
+
+/// Parça isteğinin kuralı: sıra atlanamaz ve toplam boyut aşılamaz.
+pub(crate) fn chunk_offset_ok(
+    received: u64,
+    offset: u64,
+    size: u64,
+    chunk_len: usize,
+) -> Result<(), String> {
+    if offset != received {
+        return Err(format!("Beklenen konum {received}."));
+    }
+    if received.saturating_add(chunk_len as u64) > size {
+        return Err("Parça toplam dosya boyutunu aşıyor.".to_string());
+    }
+    Ok(())
+}
+
+pub(crate) fn upload_is_complete(received: u64, size: u64) -> bool {
+    received == size
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadInitBody {
+    filename: String,
+    size: u64,
+    #[serde(default)]
+    collection_id: Option<String>,
+}
+
+async fn upload_init(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    Json(body): Json<UploadInitBody>,
+) -> Response {
+    let device = match authorize(&app, &headers) {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    if body.size > MAX_UPLOAD_BYTES {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "Dosya çok büyük: tek dosya sınırı 32 GB.",
+        );
+    }
+    let dir = match upload_dir(&app) {
+        Ok(d) => d,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    };
+    let available = fs4::available_space(&dir).unwrap_or(u64::MAX);
+    if body.size > available {
+        return err(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "Diskte yeterli yer yok. Yer açıp yeniden deneyin.",
+        );
+    }
+    let filename = safe_upload_name(&body.filename);
+    let target = {
+        let _guard = UPLOAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        match crate::settings::unique_path_with(&dir.join(&filename), upload_claimed) {
+            Ok(t) => t,
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e),
+        }
+    };
+    let part = upload_part_path(&target);
+    match tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)
+        .await
+    {
+        Ok(f) => drop(f),
+        Err(e) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Yükleme dosyası oluşturulamadı: {e}"),
+            )
+        }
+    }
+    let upload_id = uuid::Uuid::new_v4().simple().to_string();
+    let collection_id = body
+        .collection_id
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty());
+    let mut map = sessions().lock().await;
+    let now = now_ms();
+    sweep_sessions(&mut map, now);
+    map.insert(
+        upload_id.clone(),
+        UploadSession {
+            device_id: device.id,
+            filename,
+            target,
+            part,
+            size: body.size,
+            received: 0,
+            collection_id,
+            updated_at: now,
+        },
+    );
+    Json(json!({ "uploadId": upload_id })).into_response()
+}
+
+async fn upload_chunk(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath(upload_id): UrlPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> Response {
+    let device = match authorize(&app, &headers) {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    if body.len() > MAX_CHUNK_BYTES {
+        return err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Parça çok büyük: tek istek sınırı 8 MB.",
+        );
+    }
+    let Some(offset) = params.get("offset").and_then(|v| v.parse::<u64>().ok()) else {
+        return err(StatusCode::BAD_REQUEST, "offset parametresi gerekli.");
+    };
+    let mut map = sessions().lock().await;
+    let now = now_ms();
+    sweep_sessions(&mut map, now);
+    let Some(session) = map.get_mut(&upload_id) else {
+        return err(
+            StatusCode::NOT_FOUND,
+            "Yükleme oturumu bulunamadı. Baştan başlayın.",
+        );
+    };
+    if session.device_id != device.id {
+        return err(StatusCode::FORBIDDEN, "Bu yükleme başka bir cihaza ait.");
+    }
+    if let Err(e) = chunk_offset_ok(session.received, offset, session.size, body.len()) {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": e, "received": session.received })),
+        )
+            .into_response();
+    }
+    // Bellek kaydı ile disk gerçeği ayrışmışsa (dosya silinmiş/kısalmış) üzerine
+    // yazmak bozuk dosya üretir: istemciye baştan başlaması söylenir.
+    let on_disk = tokio::fs::metadata(&session.part)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+    if on_disk != session.received {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "Parça dosyası beklenen konumda değil. Baştan başlayın.",
+                "received": on_disk,
+            })),
+        )
+            .into_response();
+    }
+    let mut file = match tokio::fs::OpenOptions::new()
+        .append(true)
+        .open(&session.part)
+        .await
+    {
+        Ok(f) => f,
+        Err(e) => {
+            return err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &format!("Parça yazılamadı: {e}"),
+            )
+        }
+    };
+    if let Err(e) = tokio::io::AsyncWriteExt::write_all(&mut file, &body).await {
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Parça yazılamadı: {e}"),
+        );
+    }
+    if let Err(e) = tokio::io::AsyncWriteExt::flush(&mut file).await {
+        return err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Parça yazılamadı: {e}"),
+        );
+    }
+    session.received += body.len() as u64;
+    session.updated_at = now;
+    Json(json!({ "received": session.received })).into_response()
+}
+
+async fn upload_head(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath(upload_id): UrlPath<String>,
+) -> Response {
+    let device = match authorize(&app, &headers) {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    let map = sessions().lock().await;
+    let Some(session) = map.get(&upload_id) else {
+        return err(
+            StatusCode::NOT_FOUND,
+            "Yükleme oturumu bulunamadı. Baştan başlayın.",
+        );
+    };
+    if session.device_id != device.id {
+        return err(StatusCode::FORBIDDEN, "Bu yükleme başka bir cihaza ait.");
+    }
+    let mut resp = Json(json!({
+        "received": session.received,
+        "size": session.size,
+    }))
+    .into_response();
+    let h = resp.headers_mut();
+    if let Ok(v) = header::HeaderValue::from_str(&session.received.to_string()) {
+        h.insert("x-upload-received", v);
+    }
+    if let Ok(v) = header::HeaderValue::from_str(&session.size.to_string()) {
+        h.insert("x-upload-size", v);
+    }
+    resp
+}
+
+async fn upload_complete(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath(upload_id): UrlPath<String>,
+) -> Response {
+    let device = match authorize(&app, &headers) {
+        Ok(d) => d,
+        Err(e) => return e,
+    };
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    let session = {
+        let mut map = sessions().lock().await;
+        sweep_sessions(&mut map, now_ms());
+        let Some(session) = map.get(&upload_id) else {
+            return err(
+                StatusCode::NOT_FOUND,
+                "Yükleme oturumu bulunamadı. Baştan başlayın.",
+            );
+        };
+        if session.device_id != device.id {
+            return err(StatusCode::FORBIDDEN, "Bu yükleme başka bir cihaza ait.");
+        }
+        if !upload_is_complete(session.received, session.size) {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": "Yükleme tamamlanmadı.",
+                    "received": session.received,
+                    "size": session.size,
+                })),
+            )
+                .into_response();
+        }
+        match map.remove(&upload_id) {
+            Some(s) => s,
+            None => return err(StatusCode::NOT_FOUND, "Yükleme oturumu bulunamadı."),
+        }
+    };
+
+    let on_disk = tokio::fs::metadata(&session.part)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+    if !upload_is_complete(on_disk, session.size) {
+        let _ = tokio::fs::remove_file(&session.part).await;
+        return err(
+            StatusCode::CONFLICT,
+            "Parça dosyası eksik ya da bozuk. Baştan başlayın.",
+        );
+    }
+    let dir = session
+        .target
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let target = match tokio::fs::rename(&session.part, &session.target).await {
+        Ok(()) => session.target.clone(),
+        Err(e) => {
+            // Adı bu arada bir indirme almış olabilir: üzerine yazma yok.
+            match crate::settings::unique_path_with(&dir.join(&session.filename), upload_claimed) {
+                Ok(next) if next != session.target => {
+                    match tokio::fs::rename(&session.part, &next).await {
+                        Ok(()) => next,
+                        Err(_) => {
+                            let _ = tokio::fs::remove_file(&session.part).await;
+                            return err(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                &format!("Dosya kaydedilemedi: {e}"),
+                            );
+                        }
+                    }
+                }
+                _ => {
+                    let _ = tokio::fs::remove_file(&session.part).await;
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!("Dosya kaydedilemedi: {e}"),
+                    );
+                }
+            }
+        }
+    };
+    let final_name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| session.filename.clone());
+    match register_saved_file(
+        &app,
+        &device,
+        &target,
+        &final_name,
+        session.size,
+        session.collection_id,
+    )
+    .await
+    {
+        Ok(saved) => Json(json!({ "id": saved.id, "itemId": saved.item_id })).into_response(),
+        Err(e) => err(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &format!("Dosya kaydedildi ancak arşive yazılamadı: {e}"),
+        ),
+    }
+}
+
+/// Uygulama açılırken `Telefon/` altında kalan `.jv-part` dosyaları önceki
+/// süreçten kalmıştır (oturumlar yalnız bellekte). Yalnız oturum ömrünü (24 saat)
+/// aşanlar silinir: ikinci bir süreç/yarış sırasında süren yükleme kesilmesin.
+pub(crate) fn cleanup_orphan_parts(app: &AppHandle) {
+    let Ok(dir) = phone_dir(app) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().ends_with(".jv-part") {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .map(|at| {
+                now.duration_since(at)
+                    .map(|age| age.as_millis() as u64 > UPLOAD_SESSION_TTL_MS)
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+// ------------------------------------------------------ arşiv kaydı (items)
+
+struct SavedFile {
+    id: String,
+    item_id: Option<String>,
+}
+
+/// Dosya diskte hazır: `downloads` satırı her zaman düşer, `items` arşiv kaydı
+/// içerik özetiyle tekilleştirilir. Arşiv yazılamazsa dosya ve transfer durur;
+/// yükleme başarısız sayılmaz (veri kaybı yok), yalnız `itemId` boş döner.
+async fn register_saved_file(
+    app: &AppHandle,
+    device: &StoredDevice,
+    target: &Path,
+    filename: &str,
+    size: u64,
+    collection_id: Option<String>,
+) -> Result<SavedFile, String> {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    db_insert(
+        app,
+        &DownloadRowInput {
+            id: id.clone(),
+            url: "telefon://yukleme".to_string(),
+            filename: filename.to_string(),
+            destination_path: target.to_string_lossy().to_string(),
+            file_size: size,
+            downloaded_size: size,
+            status: "completed".to_string(),
+            source: Some(format!("telefon:{}", device.name)),
+        },
+    )
+    .await?;
+
+    let path = target.to_string_lossy().to_string();
+    let source = format!("telefon:{}", device.name);
+    let item_id = match db(app).await {
+        Ok(pool) => {
+            match archive_upload(&pool, filename, &path, collection_id.as_deref(), &source).await {
+                Ok(item_id) => Some(item_id),
+                Err(e) => {
+                    log::warn!("telefon arşiv kaydı düşmedi: {e}");
+                    None
+                }
+            }
+        }
+        Err(e) => {
+            log::warn!("telefon arşiv kaydı düşmedi: {e}");
+            None
+        }
+    };
+
+    if let Some(item_id) = item_id.clone() {
+        if matches!(kind_for_path(&path), "video" | "image") {
+            let app = app.clone();
+            let source_path = path.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = ensure_thumb(&app, &item_id, Path::new(&source_path)).await;
+            });
+        }
+    }
+
+    Ok(SavedFile { id, item_id })
+}
+
+/// İçerik özetiyle arşiv kaydı: aynı dosya ikinci kez yüklenirse yeni kayıt
+/// açılmaz, mevcut kayıt döner (masaüstünün URL tekilleştirmesiyle aynı fikir).
+async fn archive_upload(
+    pool: &sqlx::SqlitePool,
+    filename: &str,
+    path: &str,
+    collection_id: Option<&str>,
+    source: &str,
+) -> Result<String, String> {
+    let hash_path = path.to_string();
+    let hash = tokio::task::spawn_blocking(move || crate::dupes::hash_file(&hash_path))
+        .await
+        .map_err(|e| e.to_string())??;
+    let title = Path::new(filename)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| filename.to_string());
+    let collection = match collection_id {
+        Some(id) if collection_exists(pool, id).await? => Some(id),
+        _ => None,
+    };
+    archive_item(pool, &hash, &title, path, collection, source).await
+}
+
+async fn collection_exists(pool: &sqlx::SqlitePool, id: &str) -> Result<bool, String> {
+    sqlx::query("SELECT 1 FROM collections WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map(|r| r.is_some())
+        .map_err(|e| format!("Koleksiyon okunamadı: {e}"))
+}
+
+/// `archive_item` uygulamadan bağımsızdır: birim testi göç/DB beklemeden
+/// tekilleştirmeyi doğrudan ölçer.
+pub(crate) async fn archive_item(
+    pool: &sqlx::SqlitePool,
+    hash: &str,
+    title: &str,
+    path: &str,
+    collection_id: Option<&str>,
+    source: &str,
+) -> Result<String, String> {
+    let url = format!("telefon://dosya/{hash}");
+    if let Some(row) = sqlx::query("SELECT id FROM items WHERE url = ? LIMIT 1")
+        .bind(&url)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("Arşiv kaydı okunamadı: {e}"))?
+    {
+        return row
+            .try_get::<String, _>("id")
+            .map_err(|e| format!("Arşiv kaydı okunamadı: {e}"));
+    }
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let search = normalize_search_text(&[title, path]);
+    sqlx::query(
+        "INSERT INTO items (id, url, title, platform, search_text, collection_id, \
+         local_path, download_status, source) \
+         VALUES (?, ?, ?, 'other', ?, ?, ?, 'done', ?)",
+    )
+    .bind(&id)
+    .bind(&url)
+    .bind(title)
+    .bind(&search)
+    .bind(collection_id)
+    .bind(path)
+    .bind(source)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("Arşiv kaydı oluşturulamadı: {e}"))?;
+    Ok(id)
+}
 
 // ------------------------------------------------------------- link gönderme
 
@@ -900,6 +1677,14 @@ fn phone_dir(app: &AppHandle) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("Telefon klasörü açılamadı: {e}"))?;
     crate::paths::ensure_allowed(app, &dir)?;
     Ok(dir)
+}
+
+/// Yükleme hedefi: `Telefon/` klasörünün çözümlenmiş hâli (kapı canonicalize
+/// üzerinden çalışır; iki yükleme yolu da aynı kapıyı kullanır).
+fn upload_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    phone_dir(app)?
+        .canonicalize()
+        .map_err(|e| format!("Telefon klasörü hazırlanamadı: {e}"))
 }
 
 async fn send_url(State(app): State<AppHandle>, headers: HeaderMap, Json(body): Json<UrlBody>) -> Response {
@@ -1256,8 +2041,13 @@ async fn transfers(State(app): State<AppHandle>, headers: HeaderMap) -> Response
     Json(out).into_response()
 }
 
-async fn file(State(app): State<AppHandle>, headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Response {
-    if let Err(e) = authorize(&app, &headers) {
+async fn file(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(e) = authorize_with(&app, &headers, query_token(&params)) {
         return e;
     }
     let Some(row) = (match db_get(&app, &id).await {
@@ -1277,10 +2067,12 @@ async fn file(State(app): State<AppHandle>, headers: HeaderMap, UrlPath(id): Url
     if !crate::paths::is_allowed(&app, &path) {
         return err(StatusCode::FORBIDDEN, "Dosya izinli klasörde değil.");
     }
-    serve_file(&path, &row.filename, &headers).await
+    serve_file(&path, &row.filename, &headers, false).await
 }
 
-async fn serve_file(path: &Path, filename: &str, headers: &HeaderMap) -> Response {
+/// Dosyayı belleğe almadan akıtır. `inline` medya oynatıcı içindir; indirme
+/// uçları `attachment` ile aynı davranışı korur. Range her iki modda 206 döner.
+async fn serve_file(path: &Path, filename: &str, headers: &HeaderMap, inline: bool) -> Response {
     let meta = match tokio::fs::metadata(path).await {
         Ok(m) => m,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &format!("Dosya okunamadı: {e}")),
@@ -1313,7 +2105,11 @@ async fn serve_file(path: &Path, filename: &str, headers: &HeaderMap) -> Respons
         .header(header::CONTENT_LENGTH, len.to_string())
         .header(
             header::CONTENT_DISPOSITION,
-            format!("attachment; filename*=UTF-8''{}", rfc5987(filename)),
+            format!(
+                "{}; filename*=UTF-8''{}",
+                if inline { "inline" } else { "attachment" },
+                rfc5987(filename)
+            ),
         )
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "no-store");
@@ -1393,6 +2189,532 @@ fn rfc5987(name: &str) -> String {
         }
     }
     out
+}
+
+// ------------------------------------------------------------- kütüphane
+
+struct CategoryRow {
+    id: String,
+    name: String,
+    parent_id: Option<String>,
+}
+
+struct LibraryRow {
+    id: String,
+    title: Option<String>,
+    local_path: String,
+    created_at: String,
+}
+
+async fn taxonomy(State(app): State<AppHandle>, headers: HeaderMap) -> Response {
+    if let Err(e) = authorize(&app, &headers) {
+        return e;
+    }
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    let pool = match db(&app).await {
+        Ok(p) => p,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
+    match db_taxonomy(&pool).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    }
+}
+
+/// Bir kategorinin sayısı kendi kayıtları + tüm alt ağacıdır; her kategori
+/// kendi doğrudan sayısını atalarına ekler. Döngü koruması bozuk veri içindir.
+pub(crate) fn category_subtree_counts(
+    cats: &[(String, Option<String>)],
+    direct: &HashMap<String, i64>,
+) -> HashMap<String, i64> {
+    let parent_of: HashMap<&str, Option<&str>> = cats
+        .iter()
+        .map(|(id, parent)| (id.as_str(), parent.as_deref()))
+        .collect();
+    let mut totals: HashMap<String, i64> = HashMap::new();
+    for (id, _) in cats {
+        let n = direct.get(id).copied().unwrap_or(0);
+        let mut cur = Some(id.as_str());
+        let mut depth = 0;
+        while let Some(node) = cur {
+            *totals.entry(node.to_string()).or_default() += n;
+            cur = parent_of.get(node).and_then(|p| *p);
+            depth += 1;
+            if depth > 16 {
+                break;
+            }
+        }
+    }
+    totals
+}
+
+async fn db_taxonomy(pool: &sqlx::SqlitePool) -> Result<Value, String> {
+    let rows = sqlx::query(
+        "SELECT id, name, parent_id FROM categories ORDER BY name COLLATE NOCASE",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Kategoriler okunamadı: {e}"))?;
+    let mut cats: Vec<CategoryRow> = Vec::with_capacity(rows.len());
+    for r in rows {
+        cats.push(CategoryRow {
+            id: r.try_get("id").map_err(|e| e.to_string())?,
+            name: r.try_get("name").map_err(|e| e.to_string())?,
+            parent_id: r.try_get("parent_id").map_err(|e| e.to_string())?,
+        });
+    }
+    let counts = sqlx::query(
+        "SELECT ic.category_id AS id, COUNT(*) AS n FROM item_categories ic \
+         JOIN items i ON i.id = ic.item_id \
+         WHERE i.local_path IS NOT NULL AND i.local_path <> '' \
+         GROUP BY ic.category_id",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Kategori sayıları okunamadı: {e}"))?;
+    let direct: HashMap<String, i64> = counts
+        .into_iter()
+        .filter_map(|r| {
+            let id: String = r.try_get("id").ok()?;
+            let n: i64 = r.try_get("n").ok()?;
+            Some((id, n))
+        })
+        .collect();
+
+    // Üst kategori seçildiğinde alt ağacın tamamı kapsanır; sayı da öyle.
+    let pair_list: Vec<(String, Option<String>)> = cats
+        .iter()
+        .map(|c| (c.id.clone(), c.parent_id.clone()))
+        .collect();
+    let totals = category_subtree_counts(&pair_list, &direct);
+    let categories: Vec<Value> = cats
+        .iter()
+        .map(|c| {
+            json!({
+                "id": c.id,
+                "name": c.name,
+                "parentId": c.parent_id,
+                "count": totals.get(&c.id).copied().unwrap_or(0),
+            })
+        })
+        .collect();
+
+    let rows = sqlx::query(
+        "SELECT c.id, c.name, (SELECT COUNT(*) FROM items i \
+         WHERE i.collection_id = c.id AND i.local_path IS NOT NULL \
+         AND i.local_path <> '') AS n \
+         FROM collections c ORDER BY c.name COLLATE NOCASE",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Koleksiyonlar okunamadı: {e}"))?;
+    let collections: Vec<Value> = rows
+        .into_iter()
+        .filter_map(|r| {
+            Some(json!({
+                "id": r.try_get::<String, _>("id").ok()?,
+                "name": r.try_get::<String, _>("name").ok()?,
+                "count": r.try_get::<i64, _>("n").ok()?,
+            }))
+        })
+        .collect();
+
+    Ok(json!({ "categories": categories, "collections": collections }))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct LibraryQuery {
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default, rename = "type")]
+    kind: Option<String>,
+    #[serde(default)]
+    category_id: Option<String>,
+    #[serde(default)]
+    collection_id: Option<String>,
+    #[serde(default)]
+    offset: Option<i64>,
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+async fn library(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    Query(query): Query<LibraryQuery>,
+) -> Response {
+    if let Err(e) = authorize(&app, &headers) {
+        return e;
+    }
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    let pool = match db(&app).await {
+        Ok(p) => p,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
+    let (offset, limit) = page_bounds(query.offset, query.limit);
+    let rows = match db_library(&pool, &query, offset, limit).await {
+        Ok(r) => r,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let size = tokio::fs::metadata(&row.local_path)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
+        out.push(json!({
+            "id": row.id,
+            "title": row.title.clone().unwrap_or_else(|| "Adsız".to_string()),
+            "kind": kind_for_path(&row.local_path),
+            "size": size,
+            "duration": Value::Null,
+            "thumbUrl": format!("/phone/thumb/{}", row.id),
+            "streamUrl": format!("/phone/media/{}", row.id),
+            "createdAt": row.created_at,
+        }));
+    }
+    Json(out).into_response()
+}
+
+async fn db_library(
+    pool: &sqlx::SqlitePool,
+    filter: &LibraryQuery,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<LibraryRow>, String> {
+    let mut sql = String::from(
+        "SELECT i.id, i.title, i.local_path, i.created_at FROM items i \
+         WHERE i.local_path IS NOT NULL AND i.local_path <> ''",
+    );
+    let mut binds: Vec<String> = Vec::new();
+    if let Some(q) = filter.q.as_deref() {
+        let normalized = normalize_search_text(&[q]);
+        if !normalized.is_empty() {
+            let pattern = format!("%{}%", escape_like(&normalized));
+            sql.push_str(
+                " AND (i.search_text LIKE ? ESCAPE '\\' OR LOWER(i.title) LIKE ? ESCAPE '\\' \
+                 OR LOWER(i.source) LIKE ? ESCAPE '\\' OR LOWER(i.platform) LIKE ? ESCAPE '\\')",
+            );
+            for _ in 0..4 {
+                binds.push(pattern.clone());
+            }
+        }
+    }
+    if let Some(kind) = filter.kind.as_deref() {
+        if let Some(clause) = kind_sql(kind.trim()) {
+            sql.push_str(" AND ");
+            sql.push_str(&clause);
+        }
+    }
+    if let Some(category_id) = filter
+        .category_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+    {
+        let ids = db_descendant_categories(pool, category_id).await?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = vec!["?"; ids.len()].join(", ");
+        sql.push_str(&format!(
+            " AND EXISTS (SELECT 1 FROM item_categories ic \
+             WHERE ic.item_id = i.id AND ic.category_id IN ({placeholders}))"
+        ));
+        binds.extend(ids);
+    }
+    if let Some(collection_id) = filter
+        .collection_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+    {
+        sql.push_str(" AND i.collection_id = ?");
+        binds.push(collection_id.to_string());
+    }
+    sql.push_str(" ORDER BY i.created_at DESC LIMIT ? OFFSET ?");
+    let mut query = sqlx::query(&sql);
+    for b in &binds {
+        query = query.bind(b);
+    }
+    let rows = query
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("Kütüphane okunamadı: {e}"))?;
+    rows.into_iter()
+        .map(|r| {
+            Ok(LibraryRow {
+                id: r.try_get("id").map_err(|e| e.to_string())?,
+                title: r.try_get("title").map_err(|e| e.to_string())?,
+                local_path: r.try_get("local_path").map_err(|e| e.to_string())?,
+                created_at: r.try_get("created_at").map_err(|e| e.to_string())?,
+            })
+        })
+        .collect()
+}
+
+async fn db_descendant_categories(
+    pool: &sqlx::SqlitePool,
+    category_id: &str,
+) -> Result<Vec<String>, String> {
+    let rows = sqlx::query(
+        "WITH RECURSIVE sub(id) AS (\
+           SELECT id FROM categories WHERE id = ? \
+           UNION ALL \
+           SELECT c.id FROM categories c JOIN sub s ON c.parent_id = s.id\
+         ) SELECT id FROM sub",
+    )
+    .bind(category_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Kategori alt ağacı okunamadı: {e}"))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| r.try_get::<String, _>("id").ok())
+        .collect())
+}
+
+async fn library_detail(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    if let Err(e) = authorize(&app, &headers) {
+        return e;
+    }
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    let pool = match db(&app).await {
+        Ok(p) => p,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
+    match db_library_detail(&pool, &id).await {
+        Ok(Some(v)) => Json(v).into_response(),
+        Ok(None) => err(StatusCode::NOT_FOUND, "Kayıt bulunamadı."),
+        Err(e) => err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    }
+}
+
+async fn db_library_detail(
+    pool: &sqlx::SqlitePool,
+    id: &str,
+) -> Result<Option<Value>, String> {
+    let Some(row) = sqlx::query(
+        "SELECT i.id, i.url, i.title, i.note, i.platform, i.thumbnail, i.collection_id, \
+         i.local_path, i.source, i.created_at, i.updated_at, c.name AS collection_name \
+         FROM items i LEFT JOIN collections c ON c.id = i.collection_id WHERE i.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("Kayıt okunamadı: {e}"))?
+    else {
+        return Ok(None);
+    };
+    let local_path: Option<String> = row.try_get("local_path").map_err(|e| e.to_string())?;
+    let (size, extension, file_name, kind) = match local_path.as_deref() {
+        Some(p) => {
+            let path = Path::new(p);
+            (
+                tokio::fs::metadata(path).await.ok().map(|m| m.len()),
+                path.extension().map(|e| e.to_string_lossy().to_string()),
+                path.file_name().map(|n| n.to_string_lossy().to_string()),
+                kind_for_path(p),
+            )
+        }
+        None => (None, None, None, "other"),
+    };
+    let cats = sqlx::query(
+        "SELECT c.id, c.name FROM item_categories ic JOIN categories c ON c.id = ic.category_id \
+         WHERE ic.item_id = ? ORDER BY c.name COLLATE NOCASE",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Kayıt kategorileri okunamadı: {e}"))?;
+    let categories: Vec<Value> = cats
+        .into_iter()
+        .filter_map(|r| {
+            Some(json!({
+                "id": r.try_get::<String, _>("id").ok()?,
+                "name": r.try_get::<String, _>("name").ok()?,
+            }))
+        })
+        .collect();
+    Ok(Some(json!({
+        "id": row.try_get::<String,_>("id").map_err(|e| e.to_string())?,
+        "url": row.try_get::<String,_>("url").map_err(|e| e.to_string())?,
+        "title": row.try_get::<Option<String>,_>("title").map_err(|e| e.to_string())?,
+        "note": row.try_get::<Option<String>,_>("note").map_err(|e| e.to_string())?,
+        "platform": row.try_get::<String,_>("platform").map_err(|e| e.to_string())?,
+        "thumbnail": row.try_get::<Option<String>,_>("thumbnail").map_err(|e| e.to_string())?,
+        "collectionId": row.try_get::<Option<String>,_>("collection_id").map_err(|e| e.to_string())?,
+        "collectionName": row.try_get::<Option<String>,_>("collection_name").map_err(|e| e.to_string())?,
+        "source": row.try_get::<Option<String>,_>("source").map_err(|e| e.to_string())?,
+        "kind": kind,
+        "size": size,
+        "extension": extension,
+        "fileName": file_name,
+        "localPath": local_path,
+        "categories": categories,
+        "thumbUrl": local_path.as_ref().map(|_| format!("/phone/thumb/{id}")),
+        "streamUrl": local_path.as_ref().map(|_| format!("/phone/media/{id}")),
+        "createdAt": row.try_get::<String,_>("created_at").map_err(|e| e.to_string())?,
+        "updatedAt": row.try_get::<String,_>("updated_at").map_err(|e| e.to_string())?,
+    })))
+}
+
+/// Küçük görsel önbelleği: `<app data>/phone_thumbs/<sha256(item id)>.jpg`.
+/// Ad kimlikten türetilir; kimlikte `..` olsa bile yol kaçışı olmaz.
+fn thumb_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("phone_thumbs");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Önbellek klasörü açılamadı: {e}"))?;
+    Ok(dir)
+}
+
+fn thumb_cache_name(item_id: &str) -> String {
+    format!("{}.jpg", hash_token(item_id))
+}
+
+fn thumb_is_fresh(cache: &Path, source: &Path) -> bool {
+    let cache_at = std::fs::metadata(cache).and_then(|m| m.modified()).ok();
+    let source_at = std::fs::metadata(source).and_then(|m| m.modified()).ok();
+    match (cache_at, source_at) {
+        (Some(c), Some(s)) => c >= s,
+        _ => false,
+    }
+}
+
+/// Video karesi / görselin küçültülmüş hâli. ffmpeg yoksa görselde kaynağın
+/// kendisi servis edilir (çağıran karar verir); video için 404 kalır.
+async fn ensure_thumb(app: &AppHandle, item_id: &str, source: &Path) -> Result<PathBuf, String> {
+    let kind = kind_for_path(&source.to_string_lossy());
+    if !matches!(kind, "video" | "image") {
+        return Err("Bu tür için küçük görsel yok.".to_string());
+    }
+    let cache = thumb_dir(app)?.join(thumb_cache_name(item_id));
+    if thumb_is_fresh(&cache, source) {
+        return Ok(cache);
+    }
+    let ffmpeg = crate::components::require_tool(app, "ffmpeg")
+        .map_err(|_| "ffmpeg kurulu değil.".to_string())?;
+    let tmp = thumb_dir(app)?.join(format!("{}.tmp.jpg", uuid::Uuid::new_v4().simple()));
+    let args = vec![
+        "-y".to_string(),
+        "-i".to_string(),
+        source.to_string_lossy().to_string(),
+        "-frames:v".to_string(),
+        "1".to_string(),
+        "-vf".to_string(),
+        "scale='min(480,iw)':-2".to_string(),
+        "-q:v".to_string(),
+        "4".to_string(),
+        tmp.to_string_lossy().to_string(),
+    ];
+    if let Err(e) = crate::preview_media::run_ffmpeg(app, &ffmpeg, args).await {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Küçük görsel üretilemedi: {e}"));
+    }
+    if let Err(e) = tokio::fs::rename(&tmp, &cache).await {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Küçük görsel önbelleğe alınamadı: {e}"));
+    }
+    Ok(cache)
+}
+
+async fn item_local_path(pool: &sqlx::SqlitePool, id: &str) -> Result<Option<String>, String> {
+    let row = sqlx::query("SELECT local_path FROM items WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("Kayıt okunamadı: {e}"))?;
+    Ok(row.and_then(|r| r.try_get::<Option<String>, _>("local_path").ok().flatten()))
+}
+
+async fn thumb(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(e) = authorize_with(&app, &headers, query_token(&params)) {
+        return e;
+    }
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    let pool = match db(&app).await {
+        Ok(p) => p,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
+    let Some(local) = (match item_local_path(&pool, &id).await {
+        Ok(v) => v,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    }) else {
+        return err(StatusCode::NOT_FOUND, "Kayıt bulunamadı.");
+    };
+    let path = PathBuf::from(&local);
+    if !path.is_file() {
+        return err(StatusCode::NOT_FOUND, "Dosya diskte bulunamadı.");
+    }
+    if !crate::paths::is_allowed(&app, &path) {
+        return err(StatusCode::FORBIDDEN, "Dosya izinli klasörde değil.");
+    }
+    let kind = kind_for_path(&local);
+    match ensure_thumb(&app, &id, &path).await {
+        Ok(cache) => serve_file(&cache, &format!("{id}.jpg"), &headers, true).await,
+        // Görselin kendisi zaten görseldir: ffmpeg yoksa orijinal servis edilir.
+        Err(_) if kind == "image" => serve_file(&path, "thumb", &headers, true).await,
+        Err(_) => err(StatusCode::NOT_FOUND, "Küçük görsel üretilemedi."),
+    }
+}
+
+async fn media(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    if let Err(e) = authorize_with(&app, &headers, query_token(&params)) {
+        return e;
+    }
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    let pool = match db(&app).await {
+        Ok(p) => p,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
+    let Some(local) = (match item_local_path(&pool, &id).await {
+        Ok(v) => v,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    }) else {
+        return err(StatusCode::NOT_FOUND, "Kayıt bulunamadı.");
+    };
+    let path = PathBuf::from(&local);
+    if !path.is_file() {
+        return err(StatusCode::NOT_FOUND, "Dosya diskte bulunamadı.");
+    }
+    if !crate::paths::is_allowed(&app, &path) {
+        return err(StatusCode::FORBIDDEN, "Dosya izinli klasörde değil.");
+    }
+    let filename = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| id.clone());
+    serve_file(&path, &filename, &headers, true).await
 }
 
 // ------------------------------------------------------------- SQLite
@@ -1701,14 +3023,27 @@ pub struct AccessStatus {
     enabled: bool,
     lan_url: Option<String>,
     device_count: usize,
+    /// mDNS yayını açıksa kararlı ad; kapalıysa `null` (QR IP'ye düşer).
+    mdns_host: Option<String>,
+    /// Yayın kurulamadıysa Türkçe neden; başarılıysa `null`.
+    mdns_error: Option<String>,
 }
 
 fn status(app: &AppHandle) -> AccessStatus {
     let enabled = is_enabled(app);
+    let (mdns_host, mdns_error) = if enabled && mdns_active() {
+        (Some(MDNS_HOST.to_string()), None)
+    } else if enabled {
+        (None, mdns_error())
+    } else {
+        (None, None)
+    };
     AccessStatus {
         enabled,
         lan_url: if enabled { lan_url() } else { None },
         device_count: read_devices(app).len(),
+        mdns_host,
+        mdns_error,
     }
 }
 
@@ -1720,6 +3055,8 @@ pub fn phone_access_status(app: AppHandle) -> Result<AccessStatus, String> {
 #[tauri::command]
 pub fn phone_access_set_enabled(app: AppHandle, enabled: bool) -> Result<AccessStatus, String> {
     write_enabled(&app, enabled)?;
+    // Yayın dinleyiciden önce kurulur; QR hemen mDNS adını gösterebilsin.
+    sync_mdns(enabled);
     notify_access_changed(&app);
     Ok(status(&app))
 }
@@ -1731,6 +3068,8 @@ pub struct PairInfo {
     code: String,
     expires_at: u64,
     qr_svg: String,
+    /// Adres mDNS adı mı (true) yoksa IP yedeği mi (false)?
+    mdns: bool,
 }
 
 #[tauri::command]
@@ -1740,7 +3079,10 @@ pub fn phone_access_pair_info(app: AppHandle) -> Result<PairInfo, String> {
             "Telefon erişimi kapalı. Önce Ayarlar → Telefon erişimi bölümünden açın.".to_string(),
         );
     }
-    let url = lan_url().ok_or_else(|| {
+    // Ayarlar açıldıktan hemen sonra çağrılabilir: yayını burada da tazele.
+    sync_mdns(true);
+    let is_mdns = mdns_active();
+    let url = pair_base_url().ok_or_else(|| {
         "LAN adresi bulunamadı. Bilgisayarın ağ bağlantısını kontrol edip yeniden deneyin."
             .to_string()
     })?;
@@ -1755,7 +3097,67 @@ pub fn phone_access_pair_info(app: AppHandle) -> Result<PairInfo, String> {
         code,
         expires_at: format_epoch_ms(expires_at),
         qr_svg: svg,
+        mdns: is_mdns,
     })
+}
+
+/// Masaüstü canlı tazeleme: kod üretmeden durumu okur. Eşleşme tüketilince
+/// `codeActive` false'a düşer; `lastPairedDevice` son eşleşen cihazdır.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairStatus {
+    code_active: bool,
+    expires_at: Option<u64>,
+    last_paired_device: Option<DeviceView>,
+}
+
+#[tauri::command]
+pub fn phone_access_pair_status(app: AppHandle) -> Result<PairStatus, String> {
+    let pair = PAIR.lock().unwrap_or_else(|e| e.into_inner());
+    let (code_active, expires_at) = match pair.current.as_ref() {
+        Some(c) if valid_now(c, SystemTime::now()) => {
+            (true, Some(format_epoch_ms(c.expires_at)))
+        }
+        _ => (false, None),
+    };
+    drop(pair);
+    let last_paired_device = read_devices(&app)
+        .into_iter()
+        .max_by_key(|d| d.created_at)
+        .map(|d| DeviceView {
+            id: d.id,
+            name: d.name,
+            created_at: d.created_at,
+            last_seen_at: d.last_seen_at,
+        });
+    Ok(PairStatus {
+        code_active,
+        expires_at,
+        last_paired_device,
+    })
+}
+
+#[tauri::command]
+pub fn phone_access_rename_device(
+    app: AppHandle,
+    device_id: String,
+    name: String,
+) -> Result<DeviceView, String> {
+    let name = clean_device_name(&name);
+    let _guard = DEVICES_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut devices = read_devices(&app);
+    let Some(device) = devices.iter_mut().find(|d| d.id == device_id) else {
+        return Err("Cihaz bulunamadı.".to_string());
+    };
+    device.name = name;
+    let view = DeviceView {
+        id: device.id.clone(),
+        name: device.name.clone(),
+        created_at: device.created_at,
+        last_seen_at: device.last_seen_at,
+    };
+    write_devices(&app, &devices)?;
+    Ok(view)
 }
 
 #[tauri::command]
@@ -1989,5 +3391,178 @@ mod tests {
             root.join("Telefon"),
             "telefon işlerinin hedefi Telefon/ olmalı"
         );
+    }
+
+    // --- kütüphane v2 -----------------------------------------------------
+
+    #[test]
+    fn mdns_host_enters_allowlist_only_when_access_is_on() {
+        let lan: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20));
+        assert!(
+            host_allowed("jointvault.local:48120", true, Some(lan)),
+            "mDNS adı açıkken Host kapısından geçmeli"
+        );
+        assert!(
+            !host_allowed("jointvault.local:48120", false, Some(lan)),
+            "erişim kapalıyken mDNS adı reddedilmeli"
+        );
+        assert!(
+            !host_allowed("evil.local:48120", true, Some(lan)),
+            "DNS rebinding: yabancı ad hâlâ reddedilir"
+        );
+    }
+
+    #[test]
+    fn search_text_folds_turkish_like_desktop() {
+        assert_eq!(normalize_search_text(&["İstanbul Şehri"]), "istanbul sehri");
+        assert_eq!(normalize_search_text(&["IŞIK"]), "isik");
+        assert_eq!(normalize_search_text(&["Çağrı  Özeti"]), "cagri ozeti");
+        assert_eq!(normalize_search_text(&["café.jpg"]), "cafe.jpg");
+        assert_eq!(normalize_search_text(&["  "]), "");
+        assert_eq!(escape_like("100%_x"), "100\\%\\_x");
+    }
+
+    #[test]
+    fn kinds_follow_file_extensions() {
+        assert_eq!(kind_for_path("C:\\a\\film.MP4"), "video");
+        assert_eq!(kind_for_path("a.mkv"), "video");
+        assert_eq!(kind_for_path("a.m4a"), "audio");
+        assert_eq!(kind_for_path("a.jpeg"), "image");
+        assert_eq!(kind_for_path("a.zip"), "other");
+        assert_eq!(kind_for_path("uzantisiz"), "other");
+        assert!(kind_sql("video").unwrap().contains("%.mp4'"));
+        assert!(kind_sql("other").unwrap().starts_with("NOT ("));
+        assert!(kind_sql("bilinmeyen").is_none());
+    }
+
+    #[test]
+    fn library_pagination_is_clamped() {
+        assert_eq!(page_bounds(None, None), (0, 48));
+        assert_eq!(page_bounds(Some(-5), Some(0)), (0, 1));
+        assert_eq!(page_bounds(Some(10), Some(500)), (10, 100));
+        assert_eq!(page_bounds(Some(20), Some(24)), (20, 24));
+    }
+
+    #[test]
+    fn taxonomy_counts_include_the_whole_subtree() {
+        let cats = vec![
+            ("p".to_string(), None),
+            ("c".to_string(), Some("p".to_string())),
+            ("g".to_string(), Some("c".to_string())),
+            ("bos".to_string(), Some("p".to_string())),
+        ];
+        let direct = HashMap::from([("c".to_string(), 2), ("g".to_string(), 3)]);
+        let totals = category_subtree_counts(&cats, &direct);
+        assert_eq!(totals.get("p"), Some(&5), "üst + alt + torun");
+        assert_eq!(totals.get("c"), Some(&5));
+        assert_eq!(totals.get("g"), Some(&3));
+        assert_eq!(totals.get("bos"), Some(&0));
+    }
+
+    #[test]
+    fn chunks_must_be_sequential_and_within_total_size() {
+        assert!(chunk_offset_ok(0, 0, 10, 4).is_ok());
+        assert!(chunk_offset_ok(4, 4, 10, 6).is_ok());
+        assert!(chunk_offset_ok(4, 3, 10, 1).is_err(), "sıra atlanamaz");
+        assert!(chunk_offset_ok(8, 8, 10, 3).is_err(), "boyut aşılamaz");
+        assert!(upload_is_complete(10, 10));
+        assert!(!upload_is_complete(9, 10));
+    }
+
+    #[test]
+    fn thumb_cache_name_never_escapes_its_directory() {
+        let name = thumb_cache_name("../../etc/passwd");
+        assert!(!name.contains('/') && !name.contains('\\'));
+        assert!(name.ends_with(".jpg"));
+        assert_eq!(name, thumb_cache_name("../../etc/passwd"), "ad kararlı");
+    }
+
+    #[test]
+    fn thumb_cache_is_fresh_after_source() {
+        let dir = std::env::temp_dir().join(format!("jv-thumb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("video.mp4");
+        let cache = dir.join("thumb.jpg");
+        std::fs::write(&source, b"video").unwrap();
+        assert!(!thumb_is_fresh(&cache, &source), "önbellek yokken taze değil");
+        std::fs::write(&cache, b"jpg").unwrap();
+        assert!(thumb_is_fresh(&cache, &source), "kaynakla aynı ya da yeni");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn media_content_types_are_derived_from_extension() {
+        assert_eq!(content_type(Path::new("a.MP4")), "video/mp4");
+        assert_eq!(content_type(Path::new("a.m4a")), "audio/mp4");
+        assert_eq!(content_type(Path::new("a.webp")), "image/webp");
+        assert_eq!(content_type(Path::new("a.bin")), "application/octet-stream");
+    }
+
+    #[test]
+    fn query_token_is_trimmed_and_optional() {
+        let mut params = HashMap::new();
+        assert_eq!(query_token(&params), None);
+        params.insert("token".to_string(), "   ".to_string());
+        assert_eq!(query_token(&params), None);
+        params.insert("token".to_string(), " abc ".to_string());
+        assert_eq!(query_token(&params), Some("abc"), "medya token'ı kırpılır");
+    }
+
+    #[tokio::test]
+    async fn archive_dedupes_same_content_and_keeps_one_row() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("bellek veritabanı açılmalı");
+        sqlx::query(
+            "CREATE TABLE items (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT, \
+             platform TEXT NOT NULL DEFAULT 'other', search_text TEXT, collection_id TEXT, \
+             local_path TEXT, download_status TEXT NOT NULL DEFAULT 'none', source TEXT, \
+             created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let first = archive_item(
+            &pool,
+            "hash-a",
+            "video",
+            "C:\\Telefon\\video.mp4",
+            None,
+            "telefon:test",
+        )
+        .await
+        .unwrap();
+        let again = archive_item(
+            &pool,
+            "hash-a",
+            "video (2)",
+            "C:\\Telefon\\video (2).mp4",
+            None,
+            "telefon:test",
+        )
+        .await
+        .unwrap();
+        assert_eq!(first, again, "aynı içerik yeni kayıt açmamalı");
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+
+        let other = archive_item(
+            &pool,
+            "hash-b",
+            "başka",
+            "C:\\Telefon\\baska.jpg",
+            None,
+            "telefon:test",
+        )
+        .await
+        .unwrap();
+        assert_ne!(first, other, "farklı içerik ayrı kayıt");
     }
 }

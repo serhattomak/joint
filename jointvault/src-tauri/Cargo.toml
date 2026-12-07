@@ -39,6 +39,13 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runti
 tokio-util = { version = "0.7", features = ["io"] }
 # QR: tek küçük, bağımlılıksız crate (Nayuki qrcodegen). SVG çağıran tarafta kurulur.
 qrcodegen = "1.8"
+# mDNS: LAN'da "jointvault.local" adını yayınlar. Saf Rust, async runtime istemez,
+# harici Bonjour/IoT kurulumu gerektirmez; yayınlanan servisin host A kaydını da
+# yanıtlar. Windows'ta yerleşik mDNS çözümleyicisi bu adı görür.
+mdns-sd = "0.22.1"
+# Arama metni: search-text.ts ile aynı NFD aksan katlama. Zaten idna üzerinden
+# ağaçta; doğrudan kullanmak için bildirildi.
+unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10.9"
 zip = { version = "2", default-features = false, features = ["deflate"] }

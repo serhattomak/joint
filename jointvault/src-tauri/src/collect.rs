@@ -122,6 +122,8 @@ pub async fn run_bridge(app: tauri::AppHandle) {
     let mut changes = crate::phone::access_changes(&app);
     loop {
         let enabled = *changes.borrow_and_update();
+        // mDNS yayını dinleyiciyle birlikte açılır/kapanır; idempotenttir.
+        crate::phone::sync_mdns(enabled);
         let addr = if enabled {
             std::net::SocketAddr::from(([0, 0, 0, 0], crate::phone::BRIDGE_PORT))
         } else {
