@@ -28,6 +28,8 @@
     "verify:component-whisper": "node dev/verify-component-whisper.mjs",
     "verify:engine-archive": "node dev/verify-engine-archive.mjs",
     "verify:security": "node dev/verify-security.mjs",
+    "verify:phone": "node dev/verify-phone.mjs",
+    "verify:phone-ui": "node dev/verify-phone-ui.mjs",
     "verify:ai-optin": "node dev/verify-ai-optin.mjs",
     "version:set": "node dev/set-version.mjs",
     "clean:rust": "cargo sweep --maxsize 10GB src-tauri",

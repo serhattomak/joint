@@ -124,9 +124,13 @@ pub async fn download_media(app: AppHandle, payload: serde_json::Value) -> Resul
     };
     // format_id varsa preset'i ezer (FormatDialog gerçek seçenek sunar).
     let format_id = payload.get("format_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    // "best": yükseklik tavanı olmadan en iyi video+ses (telefonun "otomatik"
+    // seçimi). Eski istemciler bu değeri hiç göndermez; davranışları değişmez.
+    let best = quality == "best";
     let format = match kind.as_str() {
         "video" => match format_id {
             Some(id) => format!("{id}+ba/b"),
+            None if best => "bv*+ba/b".to_string(),
             None => format!("bv*[height<={height}]+ba/b[height<={height}]/b"),
         },
         "audio" => match format_id {

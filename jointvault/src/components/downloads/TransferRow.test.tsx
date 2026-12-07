@@ -28,6 +28,7 @@ const row: TurboTransfer = {
   id: job.id,
   title: 'Örnek arşiv dosyası',
   source: job.url,
+  sourceLabel: null,
   engine: 'Turbo',
   detail: '8 kanal',
   status: 'done',
@@ -75,6 +76,20 @@ describe('TransferRow', () => {
     expect(html).toContain('Örnek arşiv dosyası');
     expect(html).toContain('2 KB');
     expect(html).toContain('Aç');
+  });
+
+  it('telefon kaynaklı satırda cihaz etiketini gösterir', () => {
+    const html = renderToStaticMarkup(
+      <TransferRow
+        row={{ ...row, sourceLabel: 'Telefon · Test Telefonu' }}
+        selected={false}
+        expanded={false}
+        downloadDir={null}
+        chunks={[]}
+        actions={actions}
+      />,
+    );
+    expect(html).toContain('Telefon · Test Telefonu');
   });
 
   it('aktif işte yüzde ve duraklat eylemini gösterir', () => {

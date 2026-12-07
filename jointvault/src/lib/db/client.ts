@@ -1402,6 +1402,8 @@ export interface DownloadJob {
   speed_bps: number;
   eta_secs: number;
   error_message: string | null;
+  /** Göç 11: telefon kaynaklı satırlarda `telefon:<cihaz adı>`, masaüstünde null. */
+  source?: string | null;
   created_at: string;
   updated_at: string;
 }

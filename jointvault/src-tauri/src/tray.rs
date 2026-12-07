@@ -69,12 +69,34 @@ fn show_main(app: &tauri::AppHandle) {
     raise_main_window(app);
 }
 
+/// Pencere [X] ile kapatılınca gizlensin mi? Telefon erişimi açıkken pencere
+/// kapatılsa bile uygulama tepside çalışmaya devam eder: telefon sunucusu
+/// pencere olmadan da ayakta kalmalıdır (kapatma tercihinden bağımsız).
+pub(crate) fn should_hide_on_close(close_is_quit: bool, phone_enabled: bool) -> bool {
+    phone_enabled || !close_is_quit
+}
+
 pub fn on_window_close(app: &tauri::AppHandle, window: &tauri::Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
-        if crate::settings::close_is_quit(app) {
+        if !should_hide_on_close(
+            crate::settings::close_is_quit(app),
+            crate::phone::is_enabled(app),
+        ) {
             return; // kapatmaya izin ver — uygulama tamamen çıkar
         }
         let _ = window.hide();
         api.prevent_close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_hide_on_close;
+
+    #[test]
+    fn phone_access_keeps_app_in_tray_even_when_close_is_quit() {
+        assert!(should_hide_on_close(true, true));
+        assert!(should_hide_on_close(false, false));
+        assert!(!should_hide_on_close(true, false));
     }
 }

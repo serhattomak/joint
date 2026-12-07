@@ -110,6 +110,8 @@ CREATE TABLE IF NOT EXISTS downloads (
   downloaded_size INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'active',
   category TEXT NOT NULL DEFAULT 'other',
+  -- Kaynak: telefon erişiminden gelenler 'telefon:<cihaz adı>'; NULL masaüstü.
+  source TEXT NULL,
   threads INTEGER NOT NULL DEFAULT 8,
   speed_bps INTEGER NOT NULL DEFAULT 0,
   eta_secs INTEGER NOT NULL DEFAULT 0,

@@ -29,8 +29,16 @@ tauri-plugin-dialog = "2.7.3"
 tauri-plugin-shell = "2"
 tauri-plugin-clipboard-manager = "2.3.3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
-axum = "0.8"
-tokio = { version = "1", features = ["rt", "net", "time", "sync"] }
+# `multipart`: telefon yüklemesi akışa (stream-to-disk) yazılır; gövde belleğe alınmaz.
+axum = { version = "0.8", features = ["multipart"] }
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "fs", "io-util"] }
+# Telefon erişimi: downloads tablosunu okur/yazar (tauri-plugin-sql zaten sqlx 0.8
+# kullanıyor; aynı sürüm ve özellikler seçildi, ikinci bir SQLite derlenmez).
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+# Dosya akışı (Range yanıtı) — axum'un gövde akışı için ReaderStream.
+tokio-util = { version = "0.7", features = ["io"] }
+# QR: tek küçük, bağımlılıksız crate (Nayuki qrcodegen). SVG çağıran tarafta kurulur.
+qrcodegen = "1.8"
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10.9"
 zip = { version = "2", default-features = false, features = ["deflate"] }

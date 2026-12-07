@@ -49,6 +49,7 @@ import {
   startDownload,
 } from '@/lib/downloads';
 import { describeError } from '@/lib/errors';
+import { phoneSourceLabel } from '@/lib/phone-access';
 import { BatchLinksDialog } from '@/components/downloads/BatchLinksDialog';
 import { DeleteTransfersDialog } from '@/components/downloads/DeleteTransfersDialog';
 import { TransferRow, type TransferRowActions } from '@/components/downloads/TransferRow';
@@ -620,6 +621,7 @@ export function DownloadsView({
         id: job.id,
         title: job.filename,
         source: job.url,
+        sourceLabel: phoneSourceLabel(job.source),
         engine: 'Turbo',
         detail: `${job.threads} parça`,
         status: TURBO_STATUS[job.status],
@@ -656,6 +658,7 @@ export function DownloadsView({
         id: item.id,
         title: item.title || baseName(item.local_path ?? item.url),
         source: item.url,
+        sourceLabel: null,
         engine: 'yt-dlp',
         detail: CATEGORY_LABEL[category],
         status,
@@ -684,7 +687,7 @@ export function DownloadsView({
     const q = query.trim().toLowerCase();
     if (!q) return rows;
     return rows.filter((row) =>
-      [row.title, row.source, row.path ?? '', row.engine, row.detail, row.platform].some((value) =>
+      [row.title, row.source, row.sourceLabel ?? '', row.path ?? '', row.engine, row.detail, row.platform].some((value) =>
         value.toLowerCase().includes(q),
       ),
     );

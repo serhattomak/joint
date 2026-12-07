@@ -9,6 +9,7 @@ import {
   PackageCheck,
   Plug,
   Settings,
+  Smartphone,
   Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -18,12 +19,14 @@ import { AiSettingsTab } from './settings/AiSettingsTab';
 import { BackupSettingsTab } from './settings/BackupSettingsTab';
 import { DownloadsSettingsTab } from './settings/DownloadsSettingsTab';
 import { ExtensionSettingsTab } from './settings/ExtensionSettingsTab';
+import { PhoneAccessTab } from './settings/PhoneAccessTab';
 import { SpeechSettingsTab } from './settings/SpeechSettingsTab';
 import { ViewSettingsTab } from './settings/ViewSettingsTab';
 
 export type SettingsTab =
   | 'view'
   | 'downloads'
+  | 'phone'
   | 'speech'
   | 'ai'
   | 'diagnostics'
@@ -68,6 +71,12 @@ export function SettingsView(props: SettingsViewProps) {
       label: 'İndirme',
       icon: <Download className="size-4" />,
       desc: 'Medya indirme klasörü, varsayılan kalite ve sistem çekmecesi',
+    },
+    {
+      id: 'phone',
+      label: 'Telefon erişimi',
+      icon: <Smartphone className="size-4" />,
+      desc: 'Aynı ağdaki telefondan dosya gönderimi, indirme görünümü ve eşleşmiş cihazlar',
     },
     {
       id: 'components',
@@ -190,6 +199,7 @@ export function SettingsView(props: SettingsViewProps) {
               />
             )}
             {tab === 'downloads' && <DownloadsSettingsTab />}
+            {tab === 'phone' && <PhoneAccessTab />}
             {tab === 'diagnostics' && <DiagnosticsPanel />}
             {tab === 'extension' && <ExtensionSettingsTab />}
             {tab === 'components' && <ComponentsSection />}

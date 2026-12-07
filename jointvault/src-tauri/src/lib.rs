@@ -8,6 +8,7 @@ mod health;
 mod merge;
 mod pairing;
 mod paths;
+mod phone;
 mod preview;
 mod preview_media;
 mod settings;
@@ -53,6 +54,11 @@ pub fn run() {
       pairing::get_pairing_token,
       pairing::regenerate_pairing_token,
       pairing::extension_info,
+      phone::phone_access_status,
+      phone::phone_access_set_enabled,
+      phone::phone_access_pair_info,
+      phone::phone_access_devices,
+      phone::phone_access_revoke,
       settings::get_download_dir,
       similarity::dedupe_candidates,
       storage::scan_storage,
@@ -158,6 +164,9 @@ pub fn run() {
         let _ = app.asset_protocol_scope().allow_directory(&dir, true);
       }
       tauri::async_runtime::spawn(collect::run_bridge(app.handle().clone()));
+      // Telefon işlerinin ilerlemesi DB'ye bu dinleyiciden yazılır (masaüstü
+      // İndirme Yöneticisi kapalıyken de telefon listesi canlı kalır).
+      phone::start_listeners(app.handle().clone());
       ai::start_watchdog(app.handle().clone());
       ai::warmup_ai_on_startup(app.handle().clone());
       Ok(())

@@ -48,7 +48,7 @@ struct DownloadRequest {
 /// Sabit zamanlı karşılaştırma: düz `==` ilk farklı baytta çıkar, yani yanıt
 /// süresi token'ın kaç karakterinin doğru olduğunu sızdırabilir. Burada tüm
 /// baytlar her zaman karşılaştırılır.
-fn ct_eq(a: &str, b: &str) -> bool {
+pub(crate) fn ct_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
         return false;
@@ -63,28 +63,23 @@ fn ct_eq(a: &str, b: &str) -> bool {
 /// Köprü isteğini yetkilendir — ÜÇ kapı birlikte.
 ///
 /// 1. **Host yerel olmalı.** Yabancı bir alan adı bu adrese çözülürse (DNS
-///    rebinding) istek reddedilir.
+///    rebinding) istek reddedilir. Telefon erişimi açıkken LAN host'u da
+///    listeye girer; kapalıyken yalnız 127.0.0.1/localhost.
 /// 2. **`Origin` varsa eklenti olmalı.** Bir WEB SAYFASI bu adrese istek atarsa
 ///    tarayıcı `Origin` başlığını ekler ve sayfa kaynaklı istekler reddedilir.
 ///    `Origin`'in YOKLUĞU reddedilmez: eklentiler bu başlığı göndermeyebilir,
 ///    yokluğu reddetmek eklentiyi kırardı.
 /// 3. **Token sabit zamanlı** karşılaştırılır (bkz. `ct_eq`).
+///
+/// Telefonun cihaz token'ı bu kapıdan geçemez: dosyadaki köprü token'ıyla
+/// eşleşmez. Kapsam ayrımının bir yarısı budur (diğeri `phone::authorize`).
 fn authorize(app: &tauri::AppHandle, headers: &HeaderMap) -> bool {
-    let host_ok = headers
-        .get("host")
-        .and_then(|v| v.to_str().ok())
-        .map(|h| {
-            let h = h.to_ascii_lowercase();
-            h.starts_with("127.0.0.1:") || h.starts_with("localhost:")
-        })
-        .unwrap_or(false);
-    if !host_ok {
+    if !crate::phone::host_ok(app, headers) {
         return false;
     }
 
     if let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) {
-        let o = origin.to_ascii_lowercase();
-        if !(o.starts_with("chrome-extension://") || o.starts_with("moz-extension://")) {
+        if !crate::phone::is_extension_origin(origin) {
             return false;
         }
     }
@@ -121,16 +116,45 @@ fn unauthorized() -> (StatusCode, Json<serde_json::Value>) {
 }
 
 pub async fn run_bridge(app: tauri::AppHandle) {
-    let router = Router::new()
-        .route("/collect", post(collect))
-        .route("/download", post(capture_download))
-        .route("/formats", get(formats))
-        .route("/cookies", post(receive_cookies))
-        .with_state(app);
-    let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:48120").await else {
-        return;
-    };
-    let _ = axum::serve(listener, router).await;
+    // Dinleyici adresi "Telefon erişimi" ayarına bağlıdır: kapalıyken yalnız
+    // loopback, açıkken LAN. Ayar değişince sunucu kibarca kapanır ve yeni
+    // adresten yeniden açılır — uygulama yeniden başlatılmaz.
+    let mut changes = crate::phone::access_changes(&app);
+    loop {
+        let enabled = *changes.borrow_and_update();
+        let addr = if enabled {
+            std::net::SocketAddr::from(([0, 0, 0, 0], crate::phone::BRIDGE_PORT))
+        } else {
+            std::net::SocketAddr::from(([127, 0, 0, 1], crate::phone::BRIDGE_PORT))
+        };
+        let Ok(listener) = tokio::net::TcpListener::bind(addr).await else {
+            // Port bir önceki dinleyiciden henüz bırakılmamış olabilir.
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            continue;
+        };
+        let router = Router::new()
+            .route("/collect", post(collect))
+            .route("/download", post(capture_download))
+            .route("/formats", get(formats))
+            .route("/cookies", post(receive_cookies))
+            .merge(crate::phone::router())
+            .with_state(app.clone());
+        let mut shutdown = changes.clone();
+        let serve = axum::serve(listener, router).with_graceful_shutdown(async move {
+            // Bağlanılan durumdan farklı bir değer görülene kadar bekle; böylece
+            // bağlanma ile abone olma arasındaki yarışta değişiklik kaçmaz.
+            loop {
+                if *shutdown.borrow_and_update() != enabled {
+                    break;
+                }
+                if shutdown.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        let _ = serve.await;
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
 }
 
 // GET /formats?url=... — linkin gerçek video yükseklikleri (eklenti kalite menüsü).

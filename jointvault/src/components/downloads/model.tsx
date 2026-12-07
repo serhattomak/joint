@@ -11,6 +11,8 @@ export interface BaseTransfer {
   id: string;
   title: string;
   source: string;
+  /** Kaynak etiketi (ör. "Telefon · Pixel 7"); masaüstü satırlarında null. */
+  sourceLabel: string | null;
   engine: string;
   detail: string;
   status: RowStatus;

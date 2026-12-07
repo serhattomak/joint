@@ -216,7 +216,7 @@ pub fn set_download_settings(
 /// `<hedef>.part_N` dosyaları vardır, `.meta` ise duraklatmada yazılır. Yalnız
 /// `exists()` bakmak, aynı adı hedefleyen ikinci indirmeye aynı yolu verir ve
 /// birleştirme anında iki iş birbirinin üzerine yazar (veri kaybı).
-fn is_claimed(target: &std::path::Path) -> bool {
+pub(crate) fn is_claimed(target: &std::path::Path) -> bool {
     if target.exists() {
         return true;
     }
@@ -249,8 +249,20 @@ pub fn unique_path(app: tauri::AppHandle, path: String) -> Result<String, String
     }
     let target = std::path::PathBuf::from(trimmed);
     crate::paths::ensure_allowed(&app, &target)?;
-    if !is_claimed(&target) {
-        return Ok(trimmed.to_string());
+    Ok(unique_path_with(&target, is_claimed)?.to_string_lossy().to_string())
+}
+
+/// Ad çakışması çözümü — `unique_path`in paylaşılan çekirdeği.
+///
+/// Telefon yüklemesi de aynı kuralı kullanır (`ad (2).uzantı`); böylece iki yol
+/// farklı davranmaz. "Sahiplenilmiş" tanımı çağırana bırakılır: masaüstünde
+/// süren/duraklatılmış indirmenin `.part_*` / `.meta` işaretleri de çakışmadır.
+pub(crate) fn unique_path_with(
+    target: &std::path::Path,
+    claimed: impl Fn(&std::path::Path) -> bool,
+) -> Result<std::path::PathBuf, String> {
+    if !claimed(target) {
+        return Ok(target.to_path_buf());
     }
 
     let dir = target.parent().unwrap_or(std::path::Path::new("."));
@@ -265,8 +277,8 @@ pub fn unique_path(app: tauri::AppHandle, path: String) -> Result<String, String
             None => format!("{stem} ({n})"),
         };
         let candidate = dir.join(name);
-        if !is_claimed(&candidate) {
-            return Ok(candidate.to_string_lossy().to_string());
+        if !claimed(&candidate) {
+            return Ok(candidate);
         }
     }
     Err("Boş dosya adı bulunamadı.".to_string())

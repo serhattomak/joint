@@ -173,6 +173,12 @@ export const MIGRATIONS: Migration[] = [
       'CREATE INDEX IF NOT EXISTS idx_conversion_jobs_created ON conversion_jobs(created_at)',
     ],
   },
+  {
+    version: 11,
+    description: 'indirme kaynağı (telefon erişimi)',
+    statements: ['ALTER TABLE downloads ADD COLUMN source TEXT'],
+    ignore: /duplicate column name/i,
+  },
 ];
 
 /** Sürümü `current` olan bir arşivden sonra uygulanacak göçleri sırayla döndürür. */

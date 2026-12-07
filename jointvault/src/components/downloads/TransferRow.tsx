@@ -199,7 +199,7 @@ export function TransferRow({ row, selected, expanded, downloadDir, chunks, acti
               <span className="text-destructive">{errorText}</span>
             ) : (
               <>
-                {shortSource(row.source)}
+                {row.sourceLabel ?? shortSource(row.source)}
                 <span className="px-1 opacity-60">·</span>
                 {row.engine}
                 <span className="px-1 opacity-60">·</span>
