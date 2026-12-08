@@ -13,6 +13,7 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  SkipBack,
   Volume1,
   Volume2,
   VolumeX,
@@ -24,6 +25,12 @@ import {
   MenuItem,
   MenuTrigger,
 } from '@/components/ui/menu';
+import {
+  clearPlaybackPosition,
+  readPlaybackPosition,
+  resolveStartTime,
+  writePlaybackPosition,
+} from '@/lib/playback';
 
 const AUDIO_EXTS = new Set(['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'wma', 'opus']);
 
@@ -48,6 +55,7 @@ const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
 export interface MediaPlayerProps {
   src: string; // Yerel dosya yolu (Tauri convertFileSrc ile dönüştürülür)
+  itemId?: string; // Kayıt bazlı oynatma konumu anahtarı
   title?: string;
   poster?: string | null;
   isAudio?: boolean;
@@ -62,6 +70,7 @@ export interface MediaPlayerProps {
 
 export function MediaPlayer({
   src,
+  itemId,
   title,
   poster,
   isAudio: forceAudio,
@@ -96,6 +105,9 @@ export function MediaPlayer({
   const [mediaError, setMediaError] = useState<string | null>(null);
 
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timeRef = useRef(0);
+  const lastSavedRef = useRef(0);
+  const startAppliedRef = useRef(false);
 
   // Güvenli dosya URL'si: dosya adındaki '#' ve '?' gibi URL kırıcı karakterleri kodla
   const safeSrc = src.replace(/#/g, '%23').replace(/\?/g, '%3F');
@@ -109,13 +121,72 @@ export function MediaPlayer({
     }
   }, [paused]);
 
-  // Başlangıç zamanı desteği (örn. kayıttan sinema moduna geçişte kalınan saniyeden devam et)
-  useEffect(() => {
-    if (initialTime > 0 && videoRef.current) {
-      videoRef.current.currentTime = initialTime;
-      setCurrentTime(initialTime);
+  // Açılışta kayıtlı konumdan devam et. Metadata gelmeden süre bilinmez;
+  // bu yüzden karar `onLoadedMetadata` içinde verilir.
+  const applyResume = useCallback(() => {
+    const v = videoRef.current;
+    if (!v || startAppliedRef.current) return;
+    const stored = itemId ? readPlaybackPosition(itemId) : null;
+    const start = resolveStartTime(
+      stored,
+      Number.isFinite(v.duration) ? v.duration : 0,
+      initialTime,
+    );
+    startAppliedRef.current = true;
+    timeRef.current = start;
+    lastSavedRef.current = start;
+    if (start > 0) {
+      v.currentTime = start;
+      setCurrentTime(start);
     }
+  }, [itemId, initialTime]);
+
+  useEffect(() => {
+    startAppliedRef.current = false;
+  }, [src, itemId]);
+
+  // `initialTime` metadata yüklendikten SONRA değişirse (nadir) konumu güncelle.
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || v.readyState < 1 || initialTime <= 0) return;
+    if (Math.abs(v.currentTime - initialTime) < 0.5) return;
+    v.currentTime = initialTime;
+    setCurrentTime(initialTime);
+    timeRef.current = initialTime;
+    lastSavedRef.current = initialTime;
   }, [initialTime]);
+
+  const persistPlayback = useCallback(() => {
+    if (!itemId) return;
+    const v = videoRef.current;
+    if (v?.ended) return;
+    const seconds = v ? v.currentTime : timeRef.current;
+    if (!Number.isFinite(seconds) || seconds <= 0) return;
+    writePlaybackPosition(itemId, seconds);
+    lastSavedRef.current = seconds;
+  }, [itemId]);
+
+  // Kapanışta son konumu yaz; biten medya anahtarı siler (sonraki açılış baştan).
+  useEffect(() => {
+    if (!itemId) return;
+    const video = videoRef.current;
+    return () => {
+      if (video?.ended) {
+        clearPlaybackPosition(itemId);
+        return;
+      }
+      if (timeRef.current > 0) writePlaybackPosition(itemId, timeRef.current);
+    };
+  }, [itemId]);
+
+  useEffect(() => {
+    if (!itemId) return;
+    const onPageHide = () => {
+      if (timeRef.current > 0) writePlaybackPosition(itemId, timeRef.current);
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, [itemId]);
 
   // Picture-in-Picture desteği
   useEffect(() => {
@@ -173,6 +244,18 @@ export function MediaPlayer({
     v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + delta));
     resetHideTimer();
   }, [resetHideTimer]);
+
+  const restart = useCallback(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (itemId) clearPlaybackPosition(itemId);
+    v.currentTime = 0;
+    timeRef.current = 0;
+    lastSavedRef.current = 0;
+    setCurrentTime(0);
+    void v.play();
+    resetHideTimer();
+  }, [itemId, resetHideTimer]);
 
   const toggleMute = useCallback(() => {
     const v = videoRef.current;
@@ -298,8 +381,13 @@ export function MediaPlayer({
   const handleTimeUpdate = () => {
     if (videoRef.current) {
       const cur = videoRef.current.currentTime;
+      timeRef.current = cur;
       setCurrentTime(cur);
       onTimeProgress?.(cur);
+      if (itemId && Math.abs(cur - lastSavedRef.current) >= 5) {
+        writePlaybackPosition(itemId, cur);
+        lastSavedRef.current = cur;
+      }
       if (videoRef.current.buffered.length > 0) {
         setBuffered(videoRef.current.buffered.end(videoRef.current.buffered.length - 1));
       }
@@ -332,8 +420,14 @@ export function MediaPlayer({
           setPlaying(true);
           setMediaError(null);
         }}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
+        onPause={() => {
+          setPlaying(false);
+          persistPlayback();
+        }}
+        onEnded={() => {
+          setPlaying(false);
+          if (itemId) clearPlaybackPosition(itemId);
+        }}
         onTimeUpdate={handleTimeUpdate}
         onError={(e) => {
           console.warn('[MediaPlayer] Video yükleme hatası:', e);
@@ -341,10 +435,7 @@ export function MediaPlayer({
         }}
         onLoadedMetadata={() => {
           if (videoRef.current) {
-            if (initialTime > 0) {
-              videoRef.current.currentTime = initialTime;
-              setCurrentTime(initialTime);
-            }
+            applyResume();
             setDuration(videoRef.current.duration);
             setVolume(videoRef.current.volume);
             setMuted(videoRef.current.muted);
@@ -523,6 +614,17 @@ export function MediaPlayer({
                   aria-label="5 saniye ileri"
                 >
                   <RotateCw className="size-3.5" />
+                </Button>
+
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={restart}
+                  className="hidden text-white hover:bg-white/20 hover:text-white sm:inline-flex shrink-0"
+                  title="Baştan başlat"
+                  aria-label="Baştan başlat"
+                >
+                  <SkipBack className="size-3.5" />
                 </Button>
               </>
             )}

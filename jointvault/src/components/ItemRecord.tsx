@@ -977,6 +977,7 @@ export function ItemRecord({
                       {downloadStatus === 'done' && localPath ? (
                         <MediaPlayer
                           src={localPath}
+                          itemId={item.id}
                           poster={item.thumbnail}
                           title={title || item.title || item.url}
                           embedded

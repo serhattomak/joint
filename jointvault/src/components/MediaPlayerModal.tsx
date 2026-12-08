@@ -168,6 +168,7 @@ export function MediaPlayerModal({
         <div className="relative flex flex-1 min-h-[360px] sm:min-h-[480px] max-h-[calc(92vh-7rem)] items-center justify-center bg-black">
           <MediaPlayer
             src={item.local_path}
+            itemId={item.id}
             poster={item.thumbnail}
             title={item.title || item.url}
             autoPlay
