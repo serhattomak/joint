@@ -5,7 +5,7 @@ diskinde kalır.
 
 ## İndir ve kur
 
-1. **`JointVault_1.5.0_x64-setup.exe`** dosyasını indir ve çalıştır.
+1. **`JointVault_2.0.0_x64-setup.exe`** dosyasını indir ve çalıştır.
 2. Windows **"Windows korumalı PC'niz"** (SmartScreen) uyarısı verir. Bu beklenen bir durumdur:
    uygulama kod imzalı değil. **Ek bilgi → Yine de çalıştır** ile devam et.
 3. Kurulum **bu kullanıcı için** yapılır (yönetici izni istemez). Varsayılan konum:
@@ -13,7 +13,7 @@ diskinde kalır.
 4. Kurulum sırasında WebView2 gerekir. Windows 10 (1803+) ve Windows 11'de hazır gelir;
    gelmiyorsa kurulum onu internetten indirir.
 
-Alternatif olarak **`JointVault_1.5.0_x64_en-US.msi`** (yönetici kurulumu) kullanılabilir.
+Alternatif olarak **`JointVault_2.0.0_x64_en-US.msi`** (yönetici kurulumu) kullanılabilir.
 Taşınabilir ZIP paketi **yoktur**; Tauri'nin Windows hedefi değildir ve ayrı bir paketleme
 hattı gerektirir (karar: `docs/guncelleme.md`).
 
@@ -73,19 +73,26 @@ Kaldırma **arşivini silmez**: veritabanı, yedekler ve indirdiğin medya oldu�
 ## Güncelleme
 
 **Ayarlar → Hakkında** sürümü, veri/veritabanı/yedek/indirme yollarını ve GitHub bağlantılarını
-gösterir. **Güncellemeyi denetle** düğmesi GitHub Releases'teki son etiketi uygulama sürümüyle
-karşılaştırır:
+gösterir. **Güncellemeyi denetle** düğmesi imzalı güncelleme manifestini
+(`latest.json`) okur:
 
-- Yeni sürüm varsa sürüm notları ve GitHub bağlantısı görünür. İndirme ve kurulum sende:
-  yeni kurulum dosyasını indirip çalıştırırsın.
+- Yeni sürüm varsa sürüm notları görünür. **İndir ve kur** paketi uygulama içinde indirir,
+  Tauri güncelleme imzasıyla doğrular ve kurar. İlerleme yüzdesi gösterilir.
+- Kurulum bitince **Yeniden başlat** yeni sürümü açar. Windows'ta kurulum sırasında
+  uygulama kapanabilir; yeniden açtığında yeni sürüm hazırdır.
 - Ağ/API hatasında "Sürüm kontrol edilemedi" yazar; **Yeniden dene** ile tekrar denenir.
-- **Otomatik kurulum yoktur.** İmza anahtarıyla imzalı otomatik güncellemeyi açmak
-  istersen adımlar `docs/guncelleme.md` içinde yazılıdır.
+- Updater manifesti yoksa (eski yayınlar) GitHub API yedeği sürüm notlarını ve bağlantıyı
+  gösterir; bu durumda indirme ve kurulum sende.
+
+Kurulum paketi **Authenticode ile kod imzalı değildir**; Windows SmartScreen "bilinmeyen
+yayıncı" uyarısı gösterebilir. Güncelleme paketleri **Tauri güncelleme imzasıyla** doğrulanır;
+bu, Authenticode kod imzası değildir. Ayrıntı ve yayın runbook'u: `docs/guncelleme.md`.
 
 Hakkında sekmesindeki **Tanılama raporunu kopyala** sürüm, yollar ve bileşen durumlarını panoya
 yazar; sorun bildirirken bunu ekleyebilirsin.
 
 ## Sürüm
 
-Bu sürüm **1.5.0**. Sürümün tek kaynağı `jointvault/package.json`'dır; kurulum dosyası adı,
-uygulama ve `Cargo.toml` ondan senkronlanır (`node dev/set-version.mjs <sürüm>`).
+Bu sürüm **2.0.0**. Sürümün tek kaynağı `jointvault/package.json`'dır; kurulum dosyası adı,
+uygulama, `Cargo.toml`, `Cargo.lock` ve eklenti manifesti ondan senkronlanır
+(`node dev/set-version.mjs <sürüm>`).

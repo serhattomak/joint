@@ -25,17 +25,17 @@ motor çalışma zamanında indiriliyor.
    sekmesinden model indirip transkript üret.
 5. Ek platformlar (ileride): her triple için ayrı binary + aynı klasöre koyma yeterli, kod değişmez.
 
-## 2. Tek-tık installer + otomatik güncelleme (A9-a)
+## 2. Tek-tık installer + otomatik güncelleme (A9-a) — ÇÖZÜLDÜ (2.0.0)
 
-**Ne:** `tauri-plugin-updater` entegrasyonu + imzalı MSI/NSIS çıktısı + sürüm kontrol endpoint'i.
-**Neden sonra:** Dağıtım altyapısı (imzalama sertifikası, update sunucusu, CI) gerektirir; tek oturumluk iş değil.
-**Önkoşullar:**
-- `tauri-plugin-updater` crate + npm paketi ekleme, `capabilities/default.json`'a updater izni.
-- Windows code-signing sertifikası + `TAURI_SIGNING_PRIVATE_KEY` CI secret'ı.
-- Güncelleme manifestosu sunan statik endpoint (örn. GitHub Releases + `latest.json`).
-- `tauri.conf.json` → `bundle` + `plugins.updater` (`active: true`, `pubkey`, `endpoints`).
-- Test: sürüm bump → eski kurulumun güncellemeyi çektiği e2e provası.
-- Whisper prod notu: exe `externalBin` ile exe yanına gelir; ggml*.dll + whisper.dll icin `bundle.resources` + ilk açılışta exe yanına kopyalama (veya statik-linkli whisper derlemesi) gerekir — yoksa prod'da 0xC0000135.
+**Durum (güncel):** Tauri updater + process eklentileri bağlandı; GitHub Releases
+`latest.json` endpoint'i, imzalı NSIS/MSI + `.sig` üretimi, Hakkında sekmesinde
+denetle → indir/kur → yeniden başlat akışı ve `.github/workflows/release.yml` var.
+Ayrıntı ve runbook: `docs/guncelleme.md`.
+
+**Kalan dış bağımlılık:** Authenticode kod imzalama sertifikası yok; SmartScreen
+uyarısı sürer. Tauri güncelleme imzası artefaktı doğrular, Windows yayıncı kimliğini
+doğrulamaz. Whisper prod notu (externalBin/DLL) bu işin kapsamı dışındadır ve hâlâ
+geçerlidir.
 
 ## 3. TR/EN dokümantasyon + örnek dosyalar (A9-d)
 

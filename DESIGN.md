@@ -637,10 +637,13 @@ yeniden gündeme getirirken dar içerik sütununun okunurluğu test edilir.
   ikon `ExternalLink`, sistem tarayıcısında açılır.
 - **Yollar** dört satırdır (veri, veritabanı, yedekler, indirmeler): mono `text-micro`,
   `truncate` + `title`. Uzun yol satırı büyütmez, sağdaki kontrolü kaydırmaz.
-- **Güncelleme dört durum gösterir:** güncel · yeni sürüm · yayın yok · kontrol edilemedi.
-  Yeni sürümde sürüm notları kaydırmalı bir kutuda ve GitHub bağlantısı durur; "otomatik
-  kurulum yapılmaz" cümlesi açıkça yazılır. Hatada **Yeniden dene** düğmesi kalır. Hiçbir
-  metin "imzalı güncelleme" iddiası taşımaz.
+- **Güncelleme altı durum gösterir:** güncel · yeni sürüm · indiriliyor (yüzde + boyut) ·
+  kuruldu (`Yeniden başlat`) · otomatik paket yok (GitHub sürüm notları) · kontrol edilemedi
+  (`Yeniden dene`). Yeni sürümde `İndir ve kur` birincil eylemdir; sürüm notları kaydırmalı
+  kutuda durur ve paket Tauri güncelleme imzasıyla doğrulanır. Windows'ta kurulumun
+  uygulamayı kapatabileceği tek satırda yazılır. Authenticode kod imzası yoktur; SmartScreen
+  uyarısı sürer. Hiçbir metin "kod imzalı" iddiası taşımaz; Tauri imzası ile Authenticode
+  ayrı anlatılır.
 - **Tanılama raporunu kopyala** tek düğmedir; sonucu (başarı/hata) tek satırda söyler.
 - **Varsayılana dön** `ConfirmDialog` ister (yıkıcı ton). Yalnız `jv-*` ve
   `jointvault-theme` anahtarlarını siler; arşiv, veritabanı, yedekler ve indirilen dosyalar
