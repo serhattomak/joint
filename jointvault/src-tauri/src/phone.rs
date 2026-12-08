@@ -16,7 +16,7 @@ use axum::{
     extract::{DefaultBodyLimit, Multipart, Path as UrlPath, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use mdns_sd::{ServiceDaemon, ServiceInfo};
@@ -578,7 +578,13 @@ pub(crate) fn router() -> Router<AppHandle> {
         .route("/phone/file/{id}", get(file))
         .route("/phone/taxonomy", get(taxonomy))
         .route("/phone/library", get(library))
-        .route("/phone/library/{id}", get(library_detail))
+        .route(
+            "/phone/library/{id}",
+            get(library_detail).delete(delete_item),
+        )
+        .route("/phone/library/{id}/favorite", post(favorite))
+        .route("/phone/library/{id}/tags", post(add_tag))
+        .route("/phone/library/{id}/tags/{tag_id}", delete(remove_tag))
         .route("/phone/thumb/{id}", get(thumb))
         .route("/phone/media/{id}", get(media))
         .route("/phone/upload/init", post(upload_init))
@@ -2257,6 +2263,12 @@ struct LibraryRow {
     duration_ms: Option<i64>,
 }
 
+#[derive(Serialize, Debug, Clone)]
+struct TagView {
+    id: String,
+    name: String,
+}
+
 async fn taxonomy(State(app): State<AppHandle>, headers: HeaderMap) -> Response {
     if let Err(e) = authorize(&app, &headers) {
         return e;
@@ -2560,6 +2572,271 @@ async fn library_detail(
     }
 }
 
+// --------------------------------------------------- telefondan düzenleme
+//
+// Favori/etiket/sil uçları aynı cihaz token'ı, Host ve Origin kapılarından
+// geçer. Silme P0-1 semantiğidir: yalnız `deleted_at` yazılır; kalıcı silme
+// yoktur, dosya diskte kalır.
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FavoriteBody {
+    #[serde(default)]
+    favorite: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct TagBody {
+    name: String,
+}
+
+async fn phone_edit_pool(app: &AppHandle, headers: &HeaderMap) -> Result<sqlx::SqlitePool, Response> {
+    authorize(app, headers)?;
+    require_enabled(app)?;
+    db(app)
+        .await
+        .map_err(|e| err(StatusCode::SERVICE_UNAVAILABLE, &e))
+}
+
+fn edit_error(e: String) -> Response {
+    if e == "Kayıt bulunamadı." {
+        err(StatusCode::NOT_FOUND, &e)
+    } else if e.starts_with("Etiket") {
+        err(StatusCode::BAD_REQUEST, &e)
+    } else {
+        err(StatusCode::SERVICE_UNAVAILABLE, &e)
+    }
+}
+
+async fn favorite(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<FavoriteBody>,
+) -> Response {
+    let pool = match phone_edit_pool(&app, &headers).await {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    match db_set_favorite(&pool, &id, body.favorite).await {
+        Ok(favorite) => Json(json!({ "favorite": favorite })).into_response(),
+        Err(e) => edit_error(e),
+    }
+}
+
+async fn add_tag(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<TagBody>,
+) -> Response {
+    let pool = match phone_edit_pool(&app, &headers).await {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    match db_add_tag(&pool, &id, &body.name).await {
+        Ok(tags) => Json(json!({ "tags": tags })).into_response(),
+        Err(e) => edit_error(e),
+    }
+}
+
+async fn remove_tag(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath((id, tag_id)): UrlPath<(String, String)>,
+) -> Response {
+    let pool = match phone_edit_pool(&app, &headers).await {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    match db_remove_tag(&pool, &id, &tag_id).await {
+        Ok(tags) => Json(json!({ "tags": tags })).into_response(),
+        Err(e) => edit_error(e),
+    }
+}
+
+async fn delete_item(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    let pool = match phone_edit_pool(&app, &headers).await {
+        Ok(p) => p,
+        Err(e) => return e,
+    };
+    match db_soft_delete(&pool, &id).await {
+        Ok(()) => Json(json!({ "deleted": true })).into_response(),
+        Err(e) => edit_error(e),
+    }
+}
+
+async fn db_item_tags(
+    pool: &sqlx::SqlitePool,
+    item_id: &str,
+) -> Result<Vec<TagView>, String> {
+    let rows = sqlx::query(
+        "SELECT t.id, t.name FROM tags t JOIN item_tags it ON it.tag_id = t.id \
+         WHERE it.item_id = ? ORDER BY t.name COLLATE NOCASE",
+    )
+    .bind(item_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Etiketler okunamadı: {e}"))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| {
+            Some(TagView {
+                id: r.try_get("id").ok()?,
+                name: r.try_get("name").ok()?,
+            })
+        })
+        .collect())
+}
+
+async fn db_set_favorite(
+    pool: &sqlx::SqlitePool,
+    item_id: &str,
+    favorite: Option<bool>,
+) -> Result<bool, String> {
+    let result = match favorite {
+        Some(value) => {
+            sqlx::query(
+                "UPDATE items SET favorite = ?, \
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+                 WHERE id = ? AND deleted_at IS NULL",
+            )
+            .bind(if value { 1 } else { 0 })
+            .bind(item_id)
+            .execute(pool)
+            .await
+        }
+        None => {
+            sqlx::query(
+                "UPDATE items SET favorite = 1 - favorite, \
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+                 WHERE id = ? AND deleted_at IS NULL",
+            )
+            .bind(item_id)
+            .execute(pool)
+            .await
+        }
+    }
+    .map_err(|e| format!("Favori değiştirilemedi: {e}"))?;
+    if result.rows_affected() == 0 {
+        return Err("Kayıt bulunamadı.".to_string());
+    }
+    let value: i64 = sqlx::query_scalar("SELECT favorite FROM items WHERE id = ?")
+        .bind(item_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("Favori okunamadı: {e}"))?;
+    Ok(value == 1)
+}
+
+fn clean_tag_name(raw: &str) -> Result<String, String> {
+    let name = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        return Err("Etiket adı boş olamaz.".to_string());
+    }
+    if name.chars().count() > 40 {
+        return Err("Etiket en fazla 40 karakter olabilir.".to_string());
+    }
+    Ok(name)
+}
+
+async fn db_add_tag(
+    pool: &sqlx::SqlitePool,
+    item_id: &str,
+    raw: &str,
+) -> Result<Vec<TagView>, String> {
+    let name = clean_tag_name(raw)?;
+    let exists: Option<String> =
+        sqlx::query_scalar("SELECT id FROM items WHERE id = ? AND deleted_at IS NULL")
+            .bind(item_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("Kayıt okunamadı: {e}"))?;
+    if exists.is_none() {
+        return Err("Kayıt bulunamadı.".to_string());
+    }
+    let existing: Option<String> =
+        sqlx::query_scalar("SELECT id FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1")
+            .bind(&name)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("Etiket okunamadı: {e}"))?;
+    let tag_id = match existing {
+        Some(id) => id,
+        None => {
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            sqlx::query("INSERT OR IGNORE INTO tags (id, name) VALUES (?, ?)")
+                .bind(&id)
+                .bind(&name)
+                .execute(pool)
+                .await
+                .map_err(|e| format!("Etiket oluşturulamadı: {e}"))?;
+            sqlx::query_scalar("SELECT id FROM tags WHERE name = ? COLLATE NOCASE LIMIT 1")
+                .bind(&name)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| format!("Etiket okunamadı: {e}"))?
+        }
+    };
+    sqlx::query("INSERT OR IGNORE INTO item_tags (item_id, tag_id) VALUES (?, ?)")
+        .bind(item_id)
+        .bind(&tag_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("Etiket bağlanamadı: {e}"))?;
+    db_item_tags(pool, item_id).await
+}
+
+async fn db_remove_tag(
+    pool: &sqlx::SqlitePool,
+    item_id: &str,
+    tag_id: &str,
+) -> Result<Vec<TagView>, String> {
+    let exists: Option<String> =
+        sqlx::query_scalar("SELECT id FROM items WHERE id = ? AND deleted_at IS NULL")
+            .bind(item_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("Kayıt okunamadı: {e}"))?;
+    if exists.is_none() {
+        return Err("Kayıt bulunamadı.".to_string());
+    }
+    sqlx::query("DELETE FROM item_tags WHERE item_id = ? AND tag_id = ?")
+        .bind(item_id)
+        .bind(tag_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("Etiket kaldırılamadı: {e}"))?;
+    db_item_tags(pool, item_id).await
+}
+
+async fn db_soft_delete(pool: &sqlx::SqlitePool, item_id: &str) -> Result<(), String> {
+    let result = sqlx::query(
+        "UPDATE items SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), \
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') \
+         WHERE id = ? AND deleted_at IS NULL",
+    )
+    .bind(item_id)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("Kayıt çöpe taşınamadı: {e}"))?;
+    if result.rows_affected() == 0 {
+        let exists: Option<String> = sqlx::query_scalar("SELECT id FROM items WHERE id = ?")
+            .bind(item_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("Kayıt okunamadı: {e}"))?;
+        if exists.is_none() {
+            return Err("Kayıt bulunamadı.".to_string());
+        }
+    }
+    Ok(())
+}
+
 async fn db_library_detail(
     pool: &sqlx::SqlitePool,
     id: &str,
@@ -2608,6 +2885,7 @@ async fn db_library_detail(
             }))
         })
         .collect();
+    let tags = db_item_tags(pool, id).await?;
     Ok(Some(json!({
         "id": row.try_get::<String,_>("id").map_err(|e| e.to_string())?,
         "url": row.try_get::<String,_>("url").map_err(|e| e.to_string())?,
@@ -2627,6 +2905,7 @@ async fn db_library_detail(
         "fileName": file_name,
         "localPath": local_path,
         "categories": categories,
+        "tags": tags,
         "thumbUrl": local_path.as_ref().map(|_| format!("/phone/thumb/{id}")),
         "streamUrl": local_path.as_ref().map(|_| format!("/phone/media/{id}")),
         "downloadUrl": local_path.as_ref().map(|_| format!("/phone/media/{id}?download=1")),
@@ -3645,7 +3924,78 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::query("CREATE TABLE tags (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE item_tags (item_id TEXT NOT NULL, tag_id TEXT NOT NULL, \
+             PRIMARY KEY (item_id, tag_id))",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         pool
+    }
+
+    async fn seed_item(pool: &sqlx::SqlitePool, id: &str, url: &str) -> String {
+        sqlx::query(
+            "INSERT INTO items (id, url, platform, local_path, created_at, updated_at) \
+             VALUES (?, ?, 'other', ?, '', '')",
+        )
+        .bind(id)
+        .bind(url)
+        .bind(format!("C:\\Telefon\\{id}.mp4"))
+        .execute(pool)
+        .await
+        .unwrap();
+        id.to_string()
+    }
+
+    #[tokio::test]
+    async fn favorite_toggle_is_idempotent() {
+        let pool = test_pool().await;
+        let id = seed_item(&pool, "i-fav", "https://a").await;
+        assert!(db_set_favorite(&pool, &id, Some(true)).await.unwrap());
+        assert!(db_set_favorite(&pool, &id, Some(true)).await.unwrap());
+        assert!(!db_set_favorite(&pool, &id, None).await.unwrap());
+        assert!(
+            db_set_favorite(&pool, "yok", Some(true)).await.is_err(),
+            "olmayan kayıt hata vermeli"
+        );
+    }
+
+    #[tokio::test]
+    async fn tags_add_trim_and_remove() {
+        let pool = test_pool().await;
+        let id = seed_item(&pool, "i-tag", "https://b").await;
+        let tags = db_add_tag(&pool, &id, "  Seyahat  ").await.unwrap();
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].name, "Seyahat");
+        let again = db_add_tag(&pool, &id, "seyahat").await.unwrap();
+        assert_eq!(again.len(), 1, "aynı etiket büyük/küçük harf farkıyla çoğalmaz");
+        assert!(db_add_tag(&pool, &id, "   ").await.is_err(), "boş etiket reddedilmeli");
+        let left = db_remove_tag(&pool, &id, &tags[0].id).await.unwrap();
+        assert!(left.is_empty(), "kaldırılan etiket listeden düşmeli");
+    }
+
+    #[tokio::test]
+    async fn phone_soft_delete_hides_item_from_library() {
+        let pool = test_pool().await;
+        let id = seed_item(&pool, "i-del", "https://c").await;
+        db_soft_delete(&pool, &id).await.unwrap();
+        db_soft_delete(&pool, &id).await.unwrap();
+        let deleted: Option<String> = sqlx::query_scalar("SELECT deleted_at FROM items WHERE id = ?")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(deleted.is_some(), "silme deleted_at yazmalı");
+        let rows = db_library(&pool, &LibraryQuery::default(), 0, 48)
+            .await
+            .unwrap();
+        assert!(rows.iter().all(|r| r.id != id), "çöpteki kayıt listede olmamalı");
+        assert!(db_soft_delete(&pool, "yok").await.is_err());
     }
 
     #[tokio::test]
