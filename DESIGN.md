@@ -572,6 +572,17 @@ boşluk alır. Üç hâl ayrıdır ve karıştırılmaz: **tarama öncesi** (ne 
 - **Tek liste, durum şeritleri:** `İniyor · Kuyrukta · Duraklatıldı · Hata · Tamamlandı`.
   Motor yalnız satır künyesinde (`Turbo`, `yt-dlp`) yazılır; **motor sekmeleri yoktur**.
   Şeritler boşsa çizilmez; sayaç ve `bugün` ölçümü başlıkta kalır.
+- **Duraklat/Devam iki motorda tek sözlüktür:** `Duraklat` süreci durdurur, dosya ve
+  `.part` diskte kalır; `Devam` kaldığı yerden sürer (`--continue`). Duraklatma dosya
+  silmez. Uygulama kapanıp açılınca `duraklatıldı` işler kendiliğinden başlamaz; Devam
+  kullanıcının elindedir.
+- **Hatalıları yeniden dene tek düğmedir:** Hata şeridinin başlığında durur; turbo ve
+  yt-dlp hatalarını motor ayrımı yapmadan sırayla yeniden dener ve sonucu tek `Notice`
+  ile özetler ("N iş yeniden denendi.").
+- **Arka plan bildirimi:** pencere görünmezken (tepsi/başka uygulama) biten ya da hata
+  veren iş işletim sistemi bildirimiyle duyurulur; tıklama pencereyi öne getirir. İzin
+  bir kez istenir; izin yoksa bildirim sessizce atlanır ve uygulama içi `Notice` kalır.
+  Uygulama öndeyken ikinci bir OS bildirimi çizilmez — çift bildirim yoktur.
 - **Besteci satır içidir:** bağlantı alanı + `İndir`; tek indirme için modal açılmaz.
   Gelişmiş seçenekler (dosya adı, kanal, hedef) ayrı diyalogda durur.
 - **Satır:** `transfer-row` (`index.css`) — sabit sütunlar: seçim · ikon · ad · ilerleme ·

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { setDownloadState, type DownloadCategory } from '@/lib/db/client';
+import { requestNotificationPermission } from './notifications';
 
 export type DownloadKind = 'video' | 'audio';
 
@@ -104,6 +105,9 @@ export async function startDownload(
   options?: DownloadOptions,
 ): Promise<string | null> {
   pausingItems.delete(itemId);
+  // İzin bir kez istenir (yalnız `default` iken sorar); verilmezse OS
+  // bildirimi sessizce atlanır, uygulama içi Notice kalır.
+  requestNotificationPermission();
   lastSpec.set(itemId, { url, kind, quality, formatId, options });
   await setDownloadState(itemId, { status: 'queued', error: null });
   notifyDownloadsChanged();

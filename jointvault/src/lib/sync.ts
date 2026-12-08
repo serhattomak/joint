@@ -16,6 +16,7 @@ import {
   setTagsForItem,
 } from './db/client';
 import { getDefaultQuality, startDownload, type DownloadQuality } from './downloads';
+import { notify, requestNotificationPermission } from './notifications';
 import { getWhisperModel, getWhisperStatus, startTranscribe } from './whisper';
 
 export interface SyncConfig {
@@ -264,22 +265,8 @@ export async function downloadAndProcessScannedItem(
   }
 }
 
-export function requestNotificationPermission(): void {
-  if (typeof window !== 'undefined' && 'Notification' in window) {
-    if (Notification.permission === 'default') {
-      void Notification.requestPermission();
-    }
-  }
-}
+export { requestNotificationPermission };
 
 export function sendSyncNotification(title: string, body: string): void {
-  if (typeof window !== 'undefined' && 'Notification' in window) {
-    if (Notification.permission === 'granted') {
-      try {
-        new Notification(title, { body, icon: '/favicon.svg' });
-      } catch {
-        // ignore
-      }
-    }
-  }
+  notify(title, body);
 }

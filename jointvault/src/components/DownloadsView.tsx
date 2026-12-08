@@ -53,6 +53,7 @@ import {
   startDownload,
 } from '@/lib/downloads';
 import { describeError } from '@/lib/errors';
+import { downloadNotification } from '@/lib/notifications';
 import { phoneSourceLabel } from '@/lib/phone-access';
 import { BatchLinksDialog } from '@/components/downloads/BatchLinksDialog';
 import { DeleteTransfersDialog } from '@/components/downloads/DeleteTransfersDialog';
@@ -158,6 +159,9 @@ export function DownloadsView({
   // Duraklatılan yt-dlp işleri: geç gelen ilerleme olayı damgayı "iniyor"a
   // geri çevirmesin. Devam'da temizlenir.
   const vaultCancelling = useRef<Set<string>>(new Set());
+  // Görünür uygulamada biten/hata veren arşiv medyası: uygulama içi Notice.
+  // Görünmezken OS bildirimi global şeritten gelir (çift kanal yok).
+  const vaultNoticeStatus = useRef<Map<string, string> | null>(null);
   // İlerleme olayı, listede olmayan bir işi işaret edebilir: o an listeyi tazeleriz.
   const jobsRef = useRef<DownloadJob[]>([]);
   // Ayarlar, `useCallback([])` içinden okunur: ref üzerinden güncel tutulur.
@@ -197,6 +201,25 @@ export function DownloadsView({
     try {
       if (!silent) setVaultLoading(true);
       const items = await listDownloadedItems();
+      const previous = vaultNoticeStatus.current;
+      vaultNoticeStatus.current = new Map(items.map((item) => [item.id, item.download_status]));
+      // Önceki turda inen/kuyrukta olan iş bu turda bittiyse ya da hata
+      // verdiyse görünür uygulamada uygulama içi Notice verilir.
+      if (previous && !document.hidden) {
+        for (const item of items) {
+          const before = previous.get(item.id);
+          if (before !== 'active' && before !== 'queued') continue;
+          if (item.download_status !== 'done' && item.download_status !== 'error') continue;
+          const text = downloadNotification(
+            item.download_status === 'done' ? 'done' : 'error',
+            item.title ?? baseName(item.local_path ?? item.url),
+          );
+          notice.push({
+            text: `${text.title}: ${text.body}`,
+            tone: item.download_status === 'done' ? 'ok' : 'error',
+          });
+        }
+      }
       setVaultItems(items);
     } finally {
       if (!silent) setVaultLoading(false);

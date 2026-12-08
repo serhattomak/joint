@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { countDownloadedStatuses, listOpenDownloadJobs } from '@/lib/db/client';
+import { useNotice } from '@/components/ui/notice';
+import { countDownloadedStatuses, listDownloadedItems, listOpenDownloadJobs } from '@/lib/db/client';
 import {
   DOWNLOADS_CHANGED_EVENT,
   useDownloadProgress,
   type DownloadProgressEvent,
 } from '@/lib/downloads';
+import { downloadNotification, notify } from '@/lib/notifications';
 import {
   formatSpeed,
   useTurboProgressListener,
@@ -35,13 +37,43 @@ export function DownloadStrip({ onOpen }: { onOpen?: () => void }) {
   /** Kullanıcının kapattığı indirme kümesi: yeni bir indirme başlayınca geri gelir. */
   const [hiddenKey, setHiddenKey] = useState<string | null>(null);
 
+  const notice = useNotice();
+  /*
+   * Arka plan bildirimi: pencere görünmezken (tepsi/başka uygulama) biten iş
+   * işletim sistemi bildirimiyle duyurulur. Uygulama öndeyse OS bildirimi
+   * çizilmez — sayfa kendi uygulama içi Notice'ini verir (çift bildirim yok).
+   * İzin yoksa ya da WebView bildirimi reddederse uygulama içi Notice'e düşülür.
+   */
+  const vaultStatus = useRef<Map<string, string>>(new Map());
+  const vaultSeen = useRef(false);
+  const turboNames = useRef<Record<string, string>>({});
+
+  const announce = useCallback(
+    (kind: 'done' | 'error', name: string): void => {
+      if (!document.hidden) return;
+      const text = downloadNotification(kind, name);
+      if (!notify(text.title, text.body)) {
+        notice.push({
+          text: `${text.title}: ${text.body}`,
+          tone: kind === 'done' ? 'ok' : 'error',
+        });
+      }
+    },
+    [notice],
+  );
+
   const refreshCounts = useCallback(async (): Promise<void> => {
     try {
-      const [jobs, counts] = await Promise.all([listOpenDownloadJobs(), countDownloadedStatuses()]);
+      const [jobs, counts, items] = await Promise.all([
+        listOpenDownloadJobs(),
+        countDownloadedStatuses(),
+        listDownloadedItems(),
+      ]);
       setTurbo((prev) => {
         const next: Record<string, { percent: number; speed: number }> = {};
         for (const job of jobs) {
           if (job.status !== 'active' && job.status !== 'queued') continue;
+          turboNames.current[job.id] = job.filename;
           const percent =
             job.file_size > 0
               ? (job.downloaded_size / job.file_size) * 100
@@ -50,11 +82,25 @@ export function DownloadStrip({ onOpen }: { onOpen?: () => void }) {
         }
         return next;
       });
+
+      // yt-dlp geçişleri: önceki turda inen/kuyrukta olan iş bu turda
+      // tamamlandı ya da hata verdi. İlk tur yalnız zemin kurar (bildirim yok).
+      if (vaultSeen.current) {
+        for (const item of items) {
+          const before = vaultStatus.current.get(item.id);
+          if (before !== 'active' && before !== 'queued') continue;
+          if (item.download_status === 'done') announce('done', item.title ?? 'İndirme');
+          else if (item.download_status === 'error') announce('error', item.title ?? 'İndirme');
+        }
+      }
+      vaultSeen.current = true;
+      vaultStatus.current = new Map(items.map((item) => [item.id, item.download_status]));
+
       setItemCounts(counts);
     } catch {
       // Arşiv okunamıyorsa şerit sessiz kalır; hata zaten başka yerde bildirilir.
     }
-  }, []);
+  }, [announce]);
 
   useEffect(() => {
     void refreshCounts();
@@ -64,17 +110,25 @@ export function DownloadStrip({ onOpen }: { onOpen?: () => void }) {
   }, [refreshCounts]);
 
   useTurboProgressListener(
-    useCallback((payload: TurboProgressPayload) => {
-      setTurbo((prev) => {
-        const next = { ...prev };
-        if (payload.status === 'active' || payload.status === 'queued') {
-          next[payload.job_id] = { percent: payload.percent, speed: payload.speed_bps };
-        } else {
-          delete next[payload.job_id];
+    useCallback(
+      (payload: TurboProgressPayload) => {
+        if (payload.status === 'completed') {
+          announce('done', turboNames.current[payload.job_id] ?? 'İndirme');
+        } else if (payload.status === 'error') {
+          announce('error', turboNames.current[payload.job_id] ?? 'İndirme');
         }
-        return next;
-      });
-    }, []),
+        setTurbo((prev) => {
+          const next = { ...prev };
+          if (payload.status === 'active' || payload.status === 'queued') {
+            next[payload.job_id] = { percent: payload.percent, speed: payload.speed_bps };
+          } else {
+            delete next[payload.job_id];
+          }
+          return next;
+        });
+      },
+      [announce],
+    ),
   );
 
   useDownloadProgress(
