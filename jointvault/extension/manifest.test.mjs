@@ -1,6 +1,12 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { EXTENSION_FILES, validateManifest } from '../dev/extension-manifest.mjs';
+import {
+  EXTENSION_FILES,
+  readProjectVersions,
+  validateManifest,
+  versionSyncErrors,
+} from '../dev/extension-manifest.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'));
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -42,6 +48,17 @@ describe('mağaza manifesti', () => {
       extensionDir: new URL('.', import.meta.url),
     });
     expect(errors.join('\n')).toContain('package.json');
+  });
+
+  it('dört sürüm kaynağı manifest ile aynı', () => {
+    const versions = readProjectVersions(fileURLToPath(new URL('..', import.meta.url)));
+    expect(versions).toEqual({
+      package: manifest.version,
+      tauri: manifest.version,
+      cargo: manifest.version,
+    });
+    expect(versionSyncErrors(manifest.version, versions)).toEqual([]);
+    expect(versionSyncErrors('9.9.9', versions).length).toBe(3);
   });
 
   it('paket yalnız çalışma zamanı dosyalarını taşır', () => {

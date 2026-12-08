@@ -5,7 +5,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EXTENSION_FILES, checkJsSyntax, validateManifest } from './extension-manifest.mjs';
+import {
+  EXTENSION_FILES,
+  checkJsSyntax,
+  readProjectVersions,
+  validateManifest,
+  versionSyncErrors,
+} from './extension-manifest.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const extensionDir = path.join(root, 'extension');
@@ -14,6 +20,7 @@ const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 const errors = [
   ...validateManifest(manifest, { packageVersion: pkg.version, extensionDir }),
+  ...versionSyncErrors(manifest.version, readProjectVersions(root)),
   ...checkJsSyntax(extensionDir),
 ];
 

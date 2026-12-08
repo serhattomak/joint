@@ -149,3 +149,27 @@ export function checkJsSyntax(extensionDir) {
   }
   return errors;
 }
+
+/** Projedeki dört sürüm kaynağını okur (package, Tauri, Cargo, manifest ayrı). */
+export function readProjectVersions(root) {
+  const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const tauri = JSON.parse(readFileSync(path.join(root, 'src-tauri', 'tauri.conf.json'), 'utf8'));
+  const cargo = readFileSync(path.join(root, 'src-tauri', 'Cargo.toml'), 'utf8');
+  const cargoVersion = cargo.match(/^version = "([^"]+)"/m)?.[1];
+  return {
+    package: pkg.version,
+    tauri: tauri.version,
+    cargo: cargoVersion,
+  };
+}
+
+/** Dört sürüm aynı mı? Hata listesi döner. */
+export function versionSyncErrors(manifestVersion, versions) {
+  const errors = [];
+  for (const [name, value] of Object.entries(versions)) {
+    if (value !== manifestVersion) {
+      errors.push(`${name} sürümü (${value}) manifest sürümüyle (${manifestVersion}) eşit değil`);
+    }
+  }
+  return errors;
+}

@@ -11,7 +11,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { EXTENSION_FILES, checkJsSyntax, validateManifest } from './extension-manifest.mjs';
+import { EXTENSION_FILES, checkJsSyntax, readProjectVersions, validateManifest, versionSyncErrors } from './extension-manifest.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const extensionDir = path.join(root, 'extension');
@@ -25,6 +25,7 @@ const stageDir = path.join(outDir, `stage-${version}`);
 
 const errors = [
   ...validateManifest(manifest, { packageVersion: pkg.version, extensionDir }),
+  ...versionSyncErrors(manifest.version, readProjectVersions(root)),
   ...checkJsSyntax(extensionDir),
 ];
 if (errors.length > 0) {
