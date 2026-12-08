@@ -65,6 +65,7 @@ import {
   listCollections,
   listTags,
   removeItem,
+  restoreItems,
   setCategoriesForItem,
   setTagsForItem,
   toggleFavorite,
@@ -424,7 +425,25 @@ export function ItemRecord({
           });
         }
       }
+      // Kayıt silinmez, ÇÖPE taşınır (yumuşak silme). Dosya silme ayrı ve
+      // geri alınamaz: kayıt geri gelse de dosya geri gelmez — bildirim
+      // bunu açıkça söyler, "Geri al" yalnız kayıt içindir.
       await removeItem(item.id);
+      notice.push(
+        deleteDiskFile
+          ? {
+              text: 'Kayıt çöpe taşındı. Dosyalar diskten silindi; geri alınamaz.',
+              tone: 'info',
+            }
+          : {
+              text: 'Kayıt çöpe taşındı.',
+              tone: 'ok',
+              action: {
+                label: 'Geri al',
+                run: () => void restoreItems([item.id]).then(() => onChanged()),
+              },
+            },
+      );
       onChanged();
       onClose();
     } catch (e) {
@@ -1160,7 +1179,8 @@ export function ItemRecord({
                   Bu Kaydı Sil
                 </DialogTitle>
                 <DialogDescription className="text-xs text-muted-foreground">
-                  "{item.title || item.url}" arşiv kaydını ve indirme durumunu yönetin.
+                  "{item.title || item.url}" kaydı çöpe taşınır; Çöp sayfasından geri alabilirsin.
+                  Aşağıdaki anahtar açıksa dosyalar da diskten silinir.
                 </DialogDescription>
               </DialogHeader>
 
@@ -1227,7 +1247,7 @@ export function ItemRecord({
             open={confirmOpen}
             onOpenChange={setConfirmOpen}
             title="Bu kayıt silinsin mi?"
-            description="Kayıt arşivden tamamen çıkarılacaktır."
+            description="Kayıt çöpe taşınır; Çöp sayfasından geri alabilirsin."
             confirmLabel="Sil"
             tone="destructive"
             onConfirm={() => void destroy()}

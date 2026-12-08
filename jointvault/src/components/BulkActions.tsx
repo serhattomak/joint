@@ -30,6 +30,7 @@ import {
   listItemsByIds,
   listTags,
   removeItems,
+  restoreItems,
   setCollectionForItems,
 } from '@/lib/db/client';
 import type { Collection } from '@/lib/db/types';
@@ -95,7 +96,13 @@ export function BulkActions({ ids, total, allSelected, onSelectAll, onClear, onD
   const runDelete = async (): Promise<void> => {
     setBusy(true);
     try {
+      // Silme çöpe taşır: yanlış dokunuş tek "Geri al" ile düzelir.
       await removeItems(ids);
+      notice.push({
+        text: `${ids.length} kayıt çöpe taşındı.`,
+        tone: 'ok',
+        action: { label: 'Geri al', run: () => void restoreItems(ids).then(onDone) },
+      });
       onDone();
     } catch (e) {
       notice.push({ text: describeError(e, 'Kayıtlar silinemedi.'), tone: 'error' });
@@ -347,7 +354,7 @@ export function BulkActions({ ids, total, allSelected, onSelectAll, onClear, onD
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         title={`${ids.length} kayıt silinsin mi?`}
-        description="Kayıtlar arşivden çıkar. İndirilen dosyalar diskte kalır."
+        description="Kayıtlar çöpe taşınır; geri alabilirsin. İndirilen dosyalar diskte kalır."
         confirmLabel={`${ids.length} kaydı sil`}
         onConfirm={() => void runDelete()}
       />

@@ -3,7 +3,9 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations, type MigrationExecutor } from './migrations';
 import {
   EMPTY_TRASH_SQL,
+  PURGE_ITEM_SQL,
   SEARCH_ITEMS_SQL,
+  SOFT_DELETE_ITEM_SQL,
   TRASH_COUNT_SQL,
   TRASH_PAGE_SQL,
   VAULT_STATS_CATEGORIES_SQL,
@@ -13,6 +15,7 @@ import {
   VAULT_STATS_TOTALS_SQL,
   buildItemConditions,
   restoreItemsSql,
+  softDeleteItemsSql,
 } from './items-sql';
 
 /*
@@ -69,6 +72,18 @@ const idsViaConditions = (filters: Parameters<typeof buildItemConditions>[0]): s
   return rows.map((r) => r.id).sort();
 };
 
+/**
+ * node:sqlite `prepare()` tek deyim derler; çok deyimli üretim SQL'ini
+ * deyim deyim koşarız. Üretim tarafında tauri eklentisi aynı metni tek
+ * çağrıda çalıştırır (bkz. atomic.ts'teki ölçüm: BEGIN; ...; COMMIT;).
+ */
+const execStatements = (sql: string, params: Record<string, string>): void => {
+  for (const stmt of sql.split(';')) {
+    const trimmed = stmt.trim();
+    if (trimmed) db.prepare(trimmed).run(params);
+  }
+};
+
 describe('çöp SQL — normal okuma yolları silinmişi görmez', () => {
   beforeEach(seed);
 
@@ -98,6 +113,44 @@ describe('çöp SQL — normal okuma yolları silinmişi görmez', () => {
     expect(db.prepare(VAULT_STATS_TAGS_SQL).all()).toEqual([]);
     const platforms = db.prepare(VAULT_STATS_PLATFORMS_SQL).all() as { name: string; value: number }[];
     expect(platforms.find((p) => p.name === 'youtube')?.value).toBe(1);
+  });
+});
+
+describe('çöp SQL — yumuşak silme (removeItem/removeItems)', () => {
+  beforeEach(seed);
+
+  it('softDeleteItemsSql satırı silmez, deleted_at yazar', () => {
+    db.prepare(softDeleteItemsSql(1)).run({ $1: '2026-05-01', $2: 'i1' });
+
+    // Satır fiziksel olarak duruyor (çöpe taşındı, silinmedi):
+    const row = db.prepare('SELECT COUNT(*) AS n FROM items WHERE id = ?').get('i1') as { n: number };
+    expect(row.n).toBe(1);
+    // Normal liste artık görmüyor; çöp sayfası görüyor:
+    expect(idsViaConditions({})).toEqual(['i3']);
+    expect((db.prepare(TRASH_COUNT_SQL).get() as { count: number }).count).toBe(3);
+  });
+
+  it('ikinci silme çağrısı hatasızdır ve İLK deleted_at değerini korur', () => {
+    db.prepare(SOFT_DELETE_ITEM_SQL).run({ $1: '2026-05-01', $2: 'i1' });
+    db.prepare(SOFT_DELETE_ITEM_SQL).run({ $1: '2026-06-01', $2: 'i1' });
+
+    const row = db.prepare('SELECT deleted_at FROM items WHERE id = ?').get('i1') as {
+      deleted_at: string;
+    };
+    expect(row.deleted_at).toBe('2026-05-01');
+  });
+
+  it('purgeItem yalnız ÇÖPTEKİ kaydı kalıcı silebilir', () => {
+    // i1 arşivde: kalıcı silme reddedilmeli (güvenlik guard'ı).
+    execStatements(PURGE_ITEM_SQL, { $1: 'i1' });
+    expect((db.prepare('SELECT COUNT(*) AS n FROM items WHERE id = ?').get('i1') as { n: number }).n).toBe(1);
+
+    // i2 çöpte: kalıcı silme çalışır, FTS kalıntısı da temizlenir.
+    execStatements(PURGE_ITEM_SQL, { $1: 'i2' });
+    expect((db.prepare('SELECT COUNT(*) AS n FROM items WHERE id = ?').get('i2') as { n: number }).n).toBe(0);
+    expect(
+      (db.prepare('SELECT COUNT(*) AS n FROM item_chunks_fts WHERE item_id = ?').get('i2') as { n: number }).n,
+    ).toBe(0);
   });
 });
 

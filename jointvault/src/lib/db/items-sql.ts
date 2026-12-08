@@ -146,3 +146,17 @@ export const EMPTY_TRASH_SQL =
 /** Tek kaydı çöpten kalıcı siler; arşivdeki kayda dokunmaz. */
 export const PURGE_ITEM_SQL =
   'DELETE FROM item_chunks_fts WHERE item_id = $1; DELETE FROM items WHERE id = $1 AND deleted_at IS NOT NULL;';
+
+// --- yumuşak silme (removeItem/removeItems) ---
+
+/**
+ * Tek kaydı çöpe taşır: satır durur, `deleted_at` dolar. `AND deleted_at IS NULL`
+ * ikinci çağrıyı zararsız kılar: ilk silinme ZAMANI korunur (kullanıcı "ne
+ * zaman silmiştim" sorusuna doğru yanıt alır) ve çöp sırası kaymaz.
+ */
+export const SOFT_DELETE_ITEM_SQL =
+  'UPDATE items SET deleted_at = $1, updated_at = $1 WHERE id = $2 AND deleted_at IS NULL';
+
+/** `removeItems([...n])`: tek UPDATE, kimlikler $2'den itibaren bağlanır, zaman $1. */
+export const softDeleteItemsSql = (n: number): string =>
+  `UPDATE items SET deleted_at = $1, updated_at = $1 WHERE id IN (${inPlaceholders(n, 2)}) AND deleted_at IS NULL`;

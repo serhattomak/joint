@@ -7,6 +7,7 @@ import {
   EMPTY_TRASH_SQL,
   PURGE_ITEM_SQL,
   SEARCH_ITEMS_SQL,
+  SOFT_DELETE_ITEM_SQL,
   TRASH_COUNT_SQL,
   TRASH_PAGE_SQL,
   VAULT_STATS_CATEGORIES_SQL,
@@ -16,6 +17,7 @@ import {
   VAULT_STATS_TOTALS_SQL,
   buildItemConditions,
   restoreItemsSql,
+  softDeleteItemsSql,
   type ItemFilters,
   type ItemSort,
 } from './items-sql';
@@ -286,19 +288,21 @@ export async function updateItem(id: string, patch: ItemPatch): Promise<Item> {
   return toItem(row);
 }
 
+/**
+ * Silme artık geri alınabilir: kayıt satırı düşmez, çöpe taşır (deleted_at).
+ * Kalıcı silme yalnızca çöpten yapılır (`purgeItem`/`emptyTrash`). İkinci çağrı
+ * hatasızdır; ilk silinme zamanı korunur (SQL'in `AND deleted_at IS NULL'ı).
+ */
 export async function removeItem(id: string): Promise<void> {
   const db = await getDb();
-  await db.execute('DELETE FROM items WHERE id = $1', [id]);
-  invalidateVectorIndex();
+  await db.execute(SOFT_DELETE_ITEM_SQL, [now(), id]);
 }
 
-/** Toplu silme: tek DELETE, tek indeks geçersizleştirme. */
+/** Toplu silme: tek UPDATE ile çöpe taşır; chunk'lar durur, indeks geçerli kalır. */
 export async function removeItems(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const db = await getDb();
-  const inClause = ids.map((_, i) => `$${i + 1}`).join(', ');
-  await db.execute(`DELETE FROM items WHERE id IN (${inClause})`, ids);
-  invalidateVectorIndex();
+  await db.execute(softDeleteItemsSql(ids.length), [now(), ...ids]);
 }
 
 // --- çöp kutusu (yumuşak silme) ---

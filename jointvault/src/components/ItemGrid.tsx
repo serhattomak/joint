@@ -6,6 +6,7 @@ import { ConfirmDialog } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
+import { useNotice } from '@/components/ui/notice';
 import { ItemCardView, ItemRowView } from '@/components/ItemViews';
 import {
   getAllCategoriesByItem,
@@ -13,6 +14,7 @@ import {
   getArticleItemIds,
   listItemsPage,
   removeItem,
+  restoreItems,
   searchHybridChunksPage,
   setDownloadState,
   toggleFavorite,
@@ -127,6 +129,8 @@ export function ItemGrid({
   const [loadError, setLoadError] = useState<string | null>(null);
   // Guards the one-time queued→active DB flip per download (progress events stream in).
   const markedActive = useRef<Set<string>>(new Set());
+  // Silme sonrası tek satır geri alma kanalı: Notice içindeki "Geri al".
+  const notice = useNotice();
 
   // Arama her tuşta IPC yapmasın.
   useEffect(() => {
@@ -276,11 +280,17 @@ export function ItemGrid({
 
   const confirmDelete = useCallback(async (): Promise<void> => {
     if (!pendingDelete) return;
-    // ponytail: downloaded file stays on disk (orphan cleanup later).
-    await removeItem(pendingDelete.id);
+    const id = pendingDelete.id;
+    // Silme çöpe taşır (yumuşak); indirilen dosya diskte kalır.
+    await removeItem(id);
     setPendingDelete(null);
     refreshAll();
-  }, [pendingDelete, refreshAll]);
+    notice.push({
+      text: 'Kayıt çöpe taşındı.',
+      tone: 'ok',
+      action: { label: 'Geri al', run: () => void restoreItems([id]).then(refreshAll) },
+    });
+  }, [pendingDelete, refreshAll, notice]);
 
   const runDownload = useCallback(
     async (item: Item, kind: DownloadKind, quality: DownloadQuality): Promise<void> => {
@@ -643,7 +653,7 @@ export function ItemGrid({
           if (!o) setPendingDelete(null);
         }}
         title="Bu kayıt silinsin mi?"
-        description={`${pendingDelete?.title ?? pendingDelete?.url ?? ''} — indirilen dosya diskte kalır.`}
+        description={`${pendingDelete?.title ?? pendingDelete?.url ?? ''} — kayıt çöpe taşınır; geri alabilirsin. İndirilen dosya diskte kalır.`}
         confirmLabel="Sil"
         onConfirm={() => void confirmDelete()}
       />
