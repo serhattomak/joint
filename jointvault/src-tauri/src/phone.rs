@@ -60,32 +60,46 @@ const PHONE_HTML: &str = include_str!("phone_page.html");
 
 // --------------------------------------------------------------- ayarlar
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 struct PhoneAccess {
     enabled: bool,
+    /// Elle LAN IP geçersiz kılma (`phone_access.json` → `lanIp`). Geçersizse
+    /// yok sayılır; otomatik seçim devreye girer.
+    #[serde(rename = "lanIp")]
+    lan_ip: Option<String>,
 }
 
 fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_config_dir().map_err(|e| e.to_string())
 }
 
-/// Telefon erişimi açık mı? Dosya her okumada tazelenir: ayar çalışma anında
-/// değişir ve sürecin yeniden başlaması gerekmez.
-pub(crate) fn is_enabled(app: &AppHandle) -> bool {
+fn read_settings(app: &AppHandle) -> PhoneAccess {
     config_dir(app)
         .ok()
         .and_then(|d| std::fs::read_to_string(d.join(SETTINGS_FILE)).ok())
         .and_then(|raw| serde_json::from_str::<PhoneAccess>(&raw).ok())
-        .map(|s| s.enabled)
-        .unwrap_or(false)
+        .unwrap_or_default()
+}
+
+/// Telefon erişimi açık mı? Dosya her okumada tazelenir: ayar çalışma anında
+/// değişir ve sürecin yeniden başlaması gerekmez.
+pub(crate) fn is_enabled(app: &AppHandle) -> bool {
+    read_settings(app).enabled
+}
+
+fn write_settings(app: &AppHandle, settings: &PhoneAccess) -> Result<(), String> {
+    let dir = config_dir(app)?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(SETTINGS_FILE), json).map_err(|e| e.to_string())
 }
 
 fn write_enabled(app: &AppHandle, enabled: bool) -> Result<(), String> {
-    let dir = config_dir(app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let json = serde_json::to_string_pretty(&PhoneAccess { enabled }).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(SETTINGS_FILE), json).map_err(|e| e.to_string())
+    // `lanIp` gibi diğer alanlar korunur; aç/kapat onları silmez.
+    let mut settings = read_settings(app);
+    settings.enabled = enabled;
+    write_settings(app, &settings)
 }
 
 // Köprü, ayar değişince dinleyiciyi (0.0.0.0 ↔ 127.0.0.1) yeniden bağlar.
@@ -105,9 +119,9 @@ fn notify_access_changed(app: &AppHandle) {
 
 // ---------------------------------------------------------- kelepçe (Host)
 
-fn lan_ip() -> Option<IpAddr> {
-    // UDP `connect` paket göndermez; yalnız varsayılan rotanın arayüzünü seçer.
-    // Böylece ek bir "yerel IP" crate'i gerekmez.
+/// Varsayılan rotanın arayüz IP'si. UDP `connect` paket göndermez; yalnız
+/// varsayılan rotanın arayüzünü seçer. Ek bir "yerel IP" crate'i gerekmez.
+fn default_route_ip() -> Option<IpAddr> {
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.connect("8.8.8.8:80").ok()?;
     match sock.local_addr().ok()?.ip() {
@@ -116,8 +130,89 @@ fn lan_ip() -> Option<IpAddr> {
     }
 }
 
-pub(crate) fn lan_url() -> Option<String> {
-    lan_ip().map(|ip| format!("http://{ip}:{BRIDGE_PORT}"))
+/// Operasyonel, loopback/link-local olmayan IPv4 arayüzleri. Host kapısı
+/// erişim açıkken hepsini kabul eder; QR için `pick_lan_ip` birini seçer.
+fn lan_ips() -> Vec<IpAddr> {
+    if_addrs::get_if_addrs()
+        .map(|list| {
+            list.into_iter()
+                .filter(|i| i.is_oper_up() && !i.is_loopback() && !i.is_link_local())
+                .filter_map(|i| match i.ip() {
+                    IpAddr::V4(v4) if !v4.is_unspecified() => Some(IpAddr::V4(v4)),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn is_private_v4(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(v4) if v4.is_private())
+}
+
+/// Özel adres tercihi: 192.168 > 10 > 172.16/12. Diğerleri 0.
+fn private_rank(ip: IpAddr) -> u8 {
+    let IpAddr::V4(v4) = ip else {
+        return 0;
+    };
+    let [a, b, ..] = v4.octets();
+    if a == 192 && b == 168 {
+        3
+    } else if a == 10 {
+        2
+    } else if a == 172 && (16..=31).contains(&b) {
+        1
+    } else {
+        0
+    }
+}
+
+/// `lanIp` yalnız kullanılabilir bir IPv4 ise geçerlidir; loopback, 0.0.0.0 ve
+/// link-local yok sayılır. Genel bir IPv4 bilinçli olarak kabul edilir (elle
+/// geçersiz kılma kullanıcının kararıdır).
+fn parse_lan_override(raw: Option<&str>) -> Option<IpAddr> {
+    let ip: IpAddr = raw?.trim().parse().ok()?;
+    match ip {
+        IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() && !v4.is_link_local() => {
+            Some(ip)
+        }
+        _ => None,
+    }
+}
+
+/// QR/mDNS adresi için arayüz seçimi: elle geçersiz kılma → özel varsayılan
+/// rota → en iyi özel aday → varsayılan rota → ilk aday.
+fn pick_lan_ip(
+    override_ip: Option<IpAddr>,
+    default_route: Option<IpAddr>,
+    candidates: &[IpAddr],
+) -> Option<IpAddr> {
+    if let Some(ip) = override_ip {
+        return Some(ip);
+    }
+    if let Some(ip) = default_route.filter(|ip| is_private_v4(*ip)) {
+        return Some(ip);
+    }
+    let best_private = candidates
+        .iter()
+        .copied()
+        .filter(|ip| is_private_v4(*ip))
+        .max_by_key(|ip| private_rank(*ip));
+    best_private
+        .or(default_route)
+        .or_else(|| candidates.first().copied())
+}
+
+fn lan_ip(app: &AppHandle) -> Option<IpAddr> {
+    pick_lan_ip(
+        parse_lan_override(read_settings(app).lan_ip.as_deref()),
+        default_route_ip(),
+        &lan_ips(),
+    )
+}
+
+pub(crate) fn lan_url(app: &AppHandle) -> Option<String> {
+    lan_ip(app).map(|ip| format!("http://{ip}:{BRIDGE_PORT}"))
 }
 
 // ------------------------------------------------------------------ mDNS
@@ -138,7 +233,7 @@ fn mdns_lock() -> std::sync::MutexGuard<'static, MdnsState> {
 
 /// Yayın açıkken "jointvault.local" adını LAN'a duyurur. Idempotenttir: ikinci
 /// çağrı yeni daemon açmaz. Yayın kurulamazsa hata saklanır; QR IP'ye düşer.
-pub(crate) fn sync_mdns(enabled: bool) {
+pub(crate) fn sync_mdns(app: &AppHandle, enabled: bool) {
     let mut state = mdns_lock();
     if !enabled {
         if let Some(daemon) = state.daemon.take() {
@@ -151,7 +246,7 @@ pub(crate) fn sync_mdns(enabled: bool) {
     if state.daemon.is_some() {
         return;
     }
-    let Some(ip) = lan_ip() else {
+    let Some(ip) = lan_ip(app) else {
         state.error = Some("LAN adresi bulunamadı.".to_string());
         return;
     };
@@ -195,11 +290,11 @@ fn mdns_error() -> Option<String> {
 }
 
 /// Eşleşme adresinin tabanı: yayın açıksa mDNS adı, değilse LAN IP'si.
-fn pair_base_url() -> Option<String> {
+fn pair_base_url(app: &AppHandle) -> Option<String> {
     if mdns_active() {
         Some(format!("http://{MDNS_HOST}:{BRIDGE_PORT}"))
     } else {
-        lan_url()
+        lan_url(app)
     }
 }
 
@@ -220,12 +315,25 @@ pub(crate) fn host_allowed(host: &str, enabled: bool, lan: Option<IpAddr>) -> bo
     lan.map(|ip| h == format!("{ip}:{BRIDGE_PORT}")).unwrap_or(false)
 }
 
+/// Erişim açıkken makinenin her yerel IPv4 arayüzü Host kapısından geçer;
+/// QR birini seçer ama telefon başka arayüzden bağlanırsa da çalışır.
+fn host_allowed_any(host: &str, enabled: bool, ips: &[IpAddr]) -> bool {
+    enabled && ips.iter().any(|ip| host_allowed(host, true, Some(*ip)))
+}
+
 /// İsteğin Host başlığı bu kurulum için geçerli mi?
 pub(crate) fn host_ok(app: &AppHandle, headers: &HeaderMap) -> bool {
+    let enabled = is_enabled(app);
+    let mut ips = lan_ips();
+    if let Some(ip) = lan_ip(app) {
+        ips.push(ip);
+    }
+    ips.sort();
+    ips.dedup();
     headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
-        .map(|h| host_allowed(h, is_enabled(app), lan_ip()))
+        .map(|h| host_allowed(h, enabled, None) || host_allowed_any(h, enabled, &ips))
         .unwrap_or(false)
 }
 
@@ -3508,7 +3616,7 @@ fn status(app: &AppHandle) -> AccessStatus {
     };
     AccessStatus {
         enabled,
-        lan_url: if enabled { lan_url() } else { None },
+        lan_url: if enabled { lan_url(app) } else { None },
         device_count: read_devices(app).len(),
         mdns_host,
         mdns_error,
@@ -3524,7 +3632,7 @@ pub fn phone_access_status(app: AppHandle) -> Result<AccessStatus, String> {
 pub fn phone_access_set_enabled(app: AppHandle, enabled: bool) -> Result<AccessStatus, String> {
     write_enabled(&app, enabled)?;
     // Yayın dinleyiciden önce kurulur; QR hemen mDNS adını gösterebilsin.
-    sync_mdns(enabled);
+    sync_mdns(&app, enabled);
     notify_access_changed(&app);
     if enabled {
         schedule_duration_backfill(app.clone());
@@ -3551,9 +3659,9 @@ pub fn phone_access_pair_info(app: AppHandle) -> Result<PairInfo, String> {
         );
     }
     // Ayarlar açıldıktan hemen sonra çağrılabilir: yayını burada da tazele.
-    sync_mdns(true);
+    sync_mdns(&app, true);
     let is_mdns = mdns_active();
-    let url = pair_base_url().ok_or_else(|| {
+    let url = pair_base_url(&app).ok_or_else(|| {
         "LAN adresi bulunamadı. Bilgisayarın ağ bağlantısını kontrol edip yeniden deneyin."
             .to_string()
     })?;
@@ -3852,6 +3960,67 @@ mod tests {
             Some("auto"),
             Some("application/zip")
         ));
+    }
+
+    #[test]
+    fn lan_ip_prefers_private_and_override() {
+        let lan = |s: &str| IpAddr::V4(s.parse::<Ipv4Addr>().unwrap());
+        let candidates = vec![lan("100.64.0.5"), lan("192.168.1.20"), lan("10.0.0.7")];
+        assert_eq!(
+            pick_lan_ip(None, Some(lan("100.64.0.5")), &candidates),
+            Some(lan("192.168.1.20")),
+            "varsayılan rota özel değilse en iyi özel aday seçilmeli"
+        );
+        assert_eq!(
+            pick_lan_ip(None, Some(lan("10.0.0.7")), &candidates),
+            Some(lan("10.0.0.7")),
+            "varsayılan rota özel ise o tercih edilmeli"
+        );
+        assert_eq!(
+            pick_lan_ip(Some(lan("192.168.1.99")), Some(lan("10.0.0.7")), &candidates),
+            Some(lan("192.168.1.99")),
+            "elle geçersiz kılma her şeyi ezer"
+        );
+        assert_eq!(pick_lan_ip(None, None, &[]), None);
+    }
+
+    #[test]
+    fn lan_override_rejects_unusable_addresses() {
+        assert_eq!(
+            parse_lan_override(Some("192.168.1.50")),
+            Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50)))
+        );
+        assert_eq!(parse_lan_override(Some("127.0.0.1")), None);
+        assert_eq!(parse_lan_override(Some("0.0.0.0")), None);
+        assert_eq!(parse_lan_override(Some("169.254.1.1")), None);
+        assert_eq!(parse_lan_override(Some("bozuk")), None);
+        assert_eq!(parse_lan_override(None), None);
+    }
+
+    #[test]
+    fn settings_keep_lan_ip_when_only_enabled_changes() {
+        let settings = PhoneAccess {
+            enabled: true,
+            lan_ip: Some("192.168.1.50".to_string()),
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(json.contains("\"lanIp\""), "dosya alanı lanIp olmalı: {json}");
+        let back: PhoneAccess = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.lan_ip.as_deref(), Some("192.168.1.50"));
+        assert!(back.enabled);
+    }
+
+    #[test]
+    fn host_gate_accepts_every_local_interface_when_enabled() {
+        let ips = vec![
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 7)),
+        ];
+        assert!(host_allowed_any("192.168.1.20:48120", true, &ips));
+        assert!(host_allowed_any("10.0.0.7:48120", true, &ips));
+        assert!(!host_allowed_any("10.0.0.8:48120", true, &ips));
+        assert!(!host_allowed_any("evil.example:48120", true, &ips));
+        assert!(!host_allowed_any("10.0.0.7:48120", false, &ips));
     }
 
     #[test]

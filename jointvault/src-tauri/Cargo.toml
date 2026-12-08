@@ -43,6 +43,10 @@ qrcodegen = "1.8"
 # harici Bonjour/IoT kurulumu gerektirmez; yayınlanan servisin host A kaydını da
 # yanıtlar. Windows'ta yerleşik mDNS çözümleyicisi bu adı görür.
 mdns-sd = "0.22.1"
+# Telefon erişimi: LAN arayüz seçimi. mdns-sd zaten if-addrs kullanıyor;
+# doğrudan bildirmek yeni bir derleme getirmez. Çok arayüzlü ağda doğru özel
+# IPv4'ü seçer; `phone_access.json` içindeki `lanIp` elle geçersiz kılar.
+if-addrs = "0.15"
 # Arama metni: search-text.ts ile aynı NFD aksan katlama. Zaten idna üzerinden
 # ağaçta; doğrudan kullanmak için bildirildi.
 unicode-normalization = "0.1"
