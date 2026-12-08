@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HealthReport } from './health';
-import { buildDiagnosticsReport, isNewerVersion } from './about';
+import { buildDiagnosticsReport, isNewerVersion, resetAppPreferences } from './about';
 
 const health: HealthReport = {
   ffmpeg: { available: false, version: null },
@@ -55,5 +55,44 @@ describe('buildDiagnosticsReport', () => {
     });
     expect(text).toContain('FFmpeg: bilinmiyor');
     expect(text).toContain('Whisper: bilinmiyor');
+  });
+});
+
+function fakeStorage(entries: Record<string, string>): Storage {
+  const map = new Map(Object.entries(entries));
+  return {
+    get length() {
+      return map.size;
+    },
+    clear: () => map.clear(),
+    getItem: (key) => map.get(key) ?? null,
+    key: (index) => Array.from(map.keys())[index] ?? null,
+    removeItem: (key) => {
+      map.delete(key);
+    },
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+  };
+}
+
+describe('resetAppPreferences', () => {
+  it('yalnız jv-* ve jointvault-theme anahtarlarını siler', () => {
+    const storage = fakeStorage({
+      'jv-sort': 'old',
+      'jv-page-size': '24',
+      'jointvault-theme': 'dark',
+      yabanci: 'dokunma',
+    });
+
+    expect(resetAppPreferences(storage)).toBe(3);
+    expect(storage.getItem('jv-sort')).toBeNull();
+    expect(storage.getItem('jv-page-size')).toBeNull();
+    expect(storage.getItem('jointvault-theme')).toBeNull();
+    expect(storage.getItem('yabanci')).toBe('dokunma');
+  });
+
+  it('uygulama anahtarı yoksa sayı sıfırdır', () => {
+    expect(resetAppPreferences(fakeStorage({ yabanci: 'x' }))).toBe(0);
   });
 });

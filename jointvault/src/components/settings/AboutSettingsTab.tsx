@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { ExternalLink } from 'lucide-react';
+import { ConfirmDialog } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { SettingRow } from '@/components/ui/field';
 import { openExternal } from '@/lib/external';
@@ -13,6 +14,7 @@ import {
   RELEASES_URL,
   buildDiagnosticsReport,
   isNewerVersion,
+  resetAppPreferences,
   type AppPaths,
 } from '@/lib/about';
 import { checkLatestRelease, type LatestRelease } from '@/lib/update';
@@ -49,6 +51,7 @@ export function AboutSettingsTab() {
   const [pathsError, setPathsError] = useState<string | null>(null);
   const [reportMsg, setReportMsg] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateState>({ kind: 'idle' });
+  const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
     void getVersion()
@@ -216,6 +219,14 @@ export function AboutSettingsTab() {
             Kopyala
           </Button>
         </SettingRow>
+        <SettingRow
+          label="Varsayılana dön"
+          hint="Yalnız uygulama tercihlerini sıfırlar; arşiv, veritabanı ve dosyalar korunur."
+        >
+          <Button variant="outline" size="sm" onClick={() => setConfirmReset(true)}>
+            Sıfırla
+          </Button>
+        </SettingRow>
         {reportMsg && <p className="pt-2 text-xs text-muted-foreground">{reportMsg}</p>}
       </div>
 
@@ -223,6 +234,24 @@ export function AboutSettingsTab() {
         Kurulum paketi kod imzalı değil; Windows SmartScreen "bilinmeyen yayıncı"
         uyarısı gösterebilir. Uygulama imzalı otomatik güncelleme yapmaz.
       </p>
+
+      <ConfirmDialog
+        open={confirmReset}
+        onOpenChange={setConfirmReset}
+        title="Tercihler sıfırlansın mı?"
+        description={
+          <>
+            Tema, görünüm, sayfa boyutu, pano izleme ve asistan tercihleri varsayılana
+            döner. Arşiv, veritabanı, yedekler ve indirilen dosyalar silinmez. Sayfa
+            yeniden yüklenecek.
+          </>
+        }
+        confirmLabel="Sıfırla"
+        onConfirm={() => {
+          resetAppPreferences();
+          window.location.reload();
+        }}
+      />
     </div>
   );
 }
