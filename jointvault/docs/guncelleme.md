@@ -109,7 +109,9 @@ Windows'ta önerilen yer:
 
 Adımlar:
 
-1. Windows runner, Node 22, Rust stable, `npm ci`.
+1. Windows runner, Node 22, Rust stable, `npm ci`. Checkout `lfs: true` ile
+   `src-tauri/binaries/yt-dlp*.exe` LFS nesnesini çeker; dosya 1 MB'tan küçükse
+   (LFS işaretçisi) build durur.
 2. Etiket adı `package.json` sürümüyle eşleşiyor mu kontrolü.
 3. `npm run verify:extension`, `npm run check`, `cargo test`.
 4. `tauri-apps/tauri-action@v1`:

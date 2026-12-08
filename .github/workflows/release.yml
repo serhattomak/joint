@@ -17,6 +17,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: actions/setup-node@v4
         with:
@@ -32,6 +34,17 @@ jobs:
 
       - name: Bağımlılıkları kur
         run: npm ci
+
+      - name: yt-dlp yan dosyasını doğrula
+        shell: pwsh
+        run: |
+          $bin = "src-tauri/binaries/yt-dlp-x86_64-pc-windows-msvc.exe"
+          if (-not (Test-Path $bin)) { throw "yt-dlp yan dosyası yok: $bin" }
+          $size = (Get-Item $bin).Length
+          if ($size -lt 1MB) {
+            throw "yt-dlp yan dosyası LFS işaretçisi olabilir ($size bayt). Checkout'ta lfs: true gerekli."
+          }
+          Write-Output "yt-dlp: $size bayt"
 
       - name: Sürüm etiketi eşleşmesini doğrula
         shell: pwsh

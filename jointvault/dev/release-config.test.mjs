@@ -80,4 +80,9 @@ describe('yayın workflow’u', () => {
     expect(workflow).toContain('npm run package:extension');
     expect(workflow).toContain('gh release upload');
   });
+
+  it('LFS yan dosyasını çeker ve gerçek olduğunu doğrular', () => {
+    expect(workflow).toMatch(/lfs:\s*true/);
+    expect(workflow).toContain('yt-dlp yan dosyasını doğrula');
+  });
 });
