@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Captions,
   Check,
+  Keyboard,
   Maximize,
   Minimize,
   MonitorPlay,
@@ -20,6 +21,13 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Menu,
   MenuContent,
@@ -55,6 +63,17 @@ function formatTime(seconds: number): string {
 
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
+/** Yardım diyaloğu yalnız gerçekten bağlı kısayolları listeler. */
+export const PLAYER_SHORTCUTS: { keys: string; action: string }[] = [
+  { keys: 'Boşluk / K', action: 'Oynat / duraklat' },
+  { keys: '← / J', action: '5 saniye geri' },
+  { keys: '→ / L', action: '5 saniye ileri' },
+  { keys: '↑ / ↓', action: 'Sesi aç / kıs' },
+  { keys: 'M', action: 'Sessize al' },
+  { keys: 'F', action: 'Tam ekran' },
+  { keys: '?', action: 'Kısayolları aç' },
+];
+
 export interface MediaPlayerProps {
   src: string; // Yerel dosya yolu (Tauri convertFileSrc ile dönüştürülür)
   itemId?: string; // Kayıt bazlı oynatma konumu anahtarı
@@ -89,6 +108,14 @@ export function MediaPlayer({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const timelineRef = useRef<HTMLDivElement | null>(null);
 
+  /* Yardım diyaloğu fullscreen'de de görünsün diye portal kabı state'te tutulur:
+     render sırasında ref okumak React kuralına aykırıdır. */
+  const [portalHost, setPortalHost] = useState<HTMLDivElement | null>(null);
+  const setContainerNode = useCallback((node: HTMLDivElement | null) => {
+    containerRef.current = node;
+    setPortalHost(node);
+  }, []);
+
   const isAudio = forceAudio !== undefined ? forceAudio : isAudioMedia(src);
 
   const [playing, setPlaying] = useState(false);
@@ -107,6 +134,7 @@ export function MediaPlayer({
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [subtitleUrl, setSubtitleUrl] = useState<string | null>(null);
   const [subtitlesOn, setSubtitlesOn] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const subtitleUrlRef = useRef<string | null>(null);
 
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -397,6 +425,10 @@ export function MediaPlayer({
         return;
       }
 
+      // Dışarıdan duraklatılan (sinema açıkken gömülü) oynatıcı ve açık yardım
+      // diyaloğu kısayolları yutmaz; Escape'i Dialog kendi yönetir.
+      if (paused || helpOpen) return;
+
       if (e.code === 'Space' || e.code === 'KeyK') {
         e.preventDefault();
         togglePlay();
@@ -418,12 +450,15 @@ export function MediaPlayer({
       } else if (e.code === 'KeyF' && !embedded) {
         e.preventDefault();
         void toggleFullscreen();
+      } else if (e.key === '?') {
+        e.preventDefault();
+        setHelpOpen(true);
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [togglePlay, seekRelative, handleVolumeChange, toggleMute, toggleFullscreen, volume, embedded]);
+  }, [togglePlay, seekRelative, handleVolumeChange, toggleMute, toggleFullscreen, volume, embedded, paused, helpOpen]);
 
   // Video element olayları
   const handleTimeUpdate = () => {
@@ -446,15 +481,16 @@ export function MediaPlayer({
   const bufferedPct = duration > 0 ? (buffered / duration) * 100 : 0;
 
   return (
-    <div
-      ref={containerRef}
-      onMouseMove={resetHideTimer}
-      onMouseEnter={resetHideTimer}
-      className={`group/player relative flex flex-col items-center justify-center overflow-hidden bg-black select-none ${
-        fullscreen ? 'fixed inset-0 z-[9999] size-full w-screen h-screen rounded-none' : 'w-full rounded-lg'
-      } ${className}`}
-      style={{ aspectRatio: isAudio && !fullscreen ? '16 / 9' : undefined }}
-    >
+    <>
+      <div
+        ref={setContainerNode}
+        onMouseMove={resetHideTimer}
+        onMouseEnter={resetHideTimer}
+        className={`group/player relative flex flex-col items-center justify-center overflow-hidden bg-black select-none ${
+          fullscreen ? 'fixed inset-0 z-[9999] size-full w-screen h-screen rounded-none' : 'w-full rounded-lg'
+        } ${className}`}
+        style={{ aspectRatio: isAudio && !fullscreen ? '16 / 9' : undefined }}
+      >
       {/* Medya Öğesi (HTML5 video veya audio) */}
       <video
         ref={videoRef}
@@ -718,8 +754,19 @@ export function MediaPlayer({
             </span>
           </div>
 
-          {/* Sağ Kısım: Altyazı, Hız, PiP, Büyüt / Tam Ekran */}
+          {/* Sağ Kısım: Yardım, Altyazı, Hız, PiP, Büyüt / Tam Ekran */}
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 ml-auto">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setHelpOpen(true)}
+              className="text-white hover:bg-white/20 hover:text-white shrink-0"
+              title="Klavye kısayolları (?)"
+              aria-label="Klavye kısayolları"
+            >
+              <Keyboard className="size-3.5" />
+            </Button>
+
             {subtitleUrl && (
               <Button
                 variant="ghost"
@@ -814,5 +861,42 @@ export function MediaPlayer({
         </div>
       </div>
     </div>
+
+      <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
+        <DialogContent
+          portalContainer={portalHost}
+          className="max-w-md border-white/10 bg-neutral-950 text-white"
+        >
+          <DialogHeader>
+            <DialogTitle className="text-white">Klavye Kısayolları</DialogTitle>
+            <DialogDescription className="text-white/60">
+              Oynatıcı açıkken geçerlidir.
+            </DialogDescription>
+          </DialogHeader>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+            {PLAYER_SHORTCUTS.map((item) => (
+              <div key={item.keys} className="contents">
+                <dt className="justify-self-end">
+                  <kbd className="rounded-xs border border-white/15 bg-white/5 px-1.5 py-0.5 font-mono text-2xs text-white/80">
+                    {item.keys}
+                  </kbd>
+                </dt>
+                <dd className="text-white/70">{item.action}</dd>
+              </div>
+            ))}
+            {!embedded && (
+              <div className="contents">
+                <dt className="justify-self-end">
+                  <kbd className="rounded-xs border border-white/15 bg-white/5 px-1.5 py-0.5 font-mono text-2xs text-white/80">
+                    Esc
+                  </kbd>
+                </dt>
+                <dd className="text-white/70">Oynatıcıyı kapat</dd>
+              </div>
+            )}
+          </dl>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
