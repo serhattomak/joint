@@ -731,6 +731,11 @@ oturumun kendisidir. İki bölge: solda **geçmiş paneli**, sağda mesaj akış
   `Durdur`). Kesme anındadır; "durduruluyor" ara durumu yoktur. O ana kadarki metin asistan mesajı
   olarak kaydedilir (referanslarıyla); metin boşsa mesaj yazılmaz ve `Notice` "Yanıt durduruldu." der.
   AI kapalıyken giriş çubuğuyla birlikte çizilmez.
+- **Yeniden üret:** son asistan yanıtının altında tek sessiz eylem. Yanıt (FTS dahil) silinir, son
+  kullanıcı mesajı yeniden gönderilir; kullanıcı mesajı ikinci kez eklenmez.
+- **Düzenle / Sil:** kullanıcı mesajının altında. Düzenle satır içi `Textarea` + `Kaydet` + `Vazgeç`tir;
+  kayıt o mesajı ve **ondan sonraki tüm mesajları** (FTS dahil) siler, yeni metni gönderir. Sil
+  `ConfirmDialog` ister ve yalnız o mesajı kaldırır. Balon biçimi değişmez.
 - **Bulunan Kayıtlar:** yapısal sorgu sonucu satır kartları — solda platform rozeti + `truncate`
   başlık, sağda `data-num` tarih; tıklayınca kayıt modalı açılır. Referans (chunk) kartlarıyla aynı
   ailedendir; ikinci bir "sonuç kartı" sözlüğü açılmaz.

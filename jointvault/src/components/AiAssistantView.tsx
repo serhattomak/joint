@@ -15,6 +15,8 @@ import { askVault, getAiStatus, isAiEnabled, useAiWarmupStatus, type AiStatus } 
 import {
   appendChatMessage,
   createChatSession,
+  deleteChatMessage,
+  deleteChatMessagesAfter,
   deleteChatSession,
   exportSessionMarkdown,
   listChatMessages,
@@ -101,6 +103,7 @@ export function AiAssistantView({ onOpenItem, onOpenSettings }: AiAssistantViewP
   const [searchQuery, setSearchQuery] = useState('');
   const [historyOpen, setHistoryOpen] = useState(() => localStorage.getItem(HISTORY_KEY) !== '0');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteMessageId, setConfirmDeleteMessageId] = useState<string | null>(null);
   const [scrollTargetId, setScrollTargetId] = useState<string | null>(null);
   const warmup = useAiWarmupStatus();
   const notice = useNotice();
@@ -286,6 +289,75 @@ export function AiAssistantView({ onOpenItem, onOpenSettings }: AiAssistantViewP
       if (stopRef.current === controller) stopRef.current = null;
       setBusy(false);
       setPhase('idle');
+    }
+  };
+
+  /**
+   * Son asistan yanıtını silip son kullanıcı mesajıyla yeniden gönderir.
+   * Kullanıcı mesajı ikinci kez eklenmez; geçmiş son kullanıcı mesajından
+   * ÖNCEKİLERLE sınırlanır (askVault sorguyu kendisi ekler).
+   */
+  const handleRegenerate = async (assistantId: string) => {
+    if (busy || !activeId) return;
+    const assistantIndex = messages.findIndex((m) => m.id === assistantId);
+    if (assistantIndex < 0) return;
+
+    let lastUserIndex = -1;
+    for (let i = assistantIndex - 1; i >= 0; i -= 1) {
+      if (messages[i].role === 'user') {
+        lastUserIndex = i;
+        break;
+      }
+    }
+    if (lastUserIndex < 0) return;
+
+    const lastUser = messages[lastUserIndex];
+    const remaining = messages.filter((_, i) => i !== assistantIndex);
+
+    try {
+      await deleteChatMessage(assistantId);
+    } catch {
+      notice.push({ text: 'Mesaj silinemedi.', tone: 'error' });
+      return;
+    }
+
+    setMessages(remaining);
+    await sendQuery(lastUser.content, {
+      appendUser: false,
+      historyOverride: remaining.slice(0, lastUserIndex),
+    });
+  };
+
+  /**
+   * Kullanıcı mesajını günceller: o mesaj ve SONRAKİ tüm mesajlar (FTS dahil)
+   * silinir, yeni metin gönderilir. Sıra önemli: "sonrası" sorgusu mesaj
+   * silinmeden koşmalı.
+   */
+  const handleEditMessage = async (messageId: string, text: string) => {
+    if (busy || !activeId) return;
+    const index = messages.findIndex((m) => m.id === messageId);
+    if (index < 0) return;
+    const remaining = messages.slice(0, index);
+
+    try {
+      await deleteChatMessagesAfter(activeId, messageId);
+      await deleteChatMessage(messageId);
+    } catch {
+      notice.push({ text: 'Mesaj düzenlenemedi.', tone: 'error' });
+      return;
+    }
+
+    setMessages(remaining);
+    await sendQuery(text, { historyOverride: remaining });
+  };
+
+  /** Yalnız o mesajı siler (onay ConfirmDialog'da alınmıştır). */
+  const removeMessage = async (id: string) => {
+    try {
+      await deleteChatMessage(id);
+      setMessages((prev) => prev.filter((m) => m.id !== id));
+    } catch {
+      notice.push({ text: 'Mesaj silinemedi.', tone: 'error' });
     }
   };
 
@@ -536,6 +608,10 @@ export function AiAssistantView({ onOpenItem, onOpenSettings }: AiAssistantViewP
                 messages={messages}
                 onOpenItem={onOpenItem}
                 querying={phase === 'querying'}
+                actionsDisabled={busy}
+                onRegenerate={(id) => void handleRegenerate(id)}
+                onEditMessage={(id, text) => void handleEditMessage(id, text)}
+                onDeleteMessage={setConfirmDeleteMessageId}
               />
               <div ref={messagesEndRef} />
             </>
@@ -606,6 +682,21 @@ export function AiAssistantView({ onOpenItem, onOpenSettings }: AiAssistantViewP
           </footer>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteMessageId !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteMessageId(null);
+        }}
+        title="Mesajı sil"
+        description="Bu mesaj kalıcı olarak silinecek. Bu işlem geri alınamaz."
+        confirmLabel="Sil"
+        onConfirm={() => {
+          const id = confirmDeleteMessageId;
+          setConfirmDeleteMessageId(null);
+          if (id) void removeMessage(id);
+        }}
+      />
 
       <ConfirmDialog
         open={confirmDeleteId !== null}

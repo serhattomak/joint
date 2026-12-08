@@ -1,5 +1,16 @@
 import { useState } from 'react';
-import { Clock, ExternalLink, FileText, Loader2, Sparkles, User, Video } from 'lucide-react';
+import {
+  Clock,
+  ExternalLink,
+  FileText,
+  Loader2,
+  Pencil,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  User,
+  Video,
+} from 'lucide-react';
 import { applyCategorization } from '@/lib/ai';
 import { parseAssistantMessage, type VaultQueryItem } from '@/lib/ai-chat';
 import { formatSeconds } from '@/lib/chunker';
@@ -7,6 +18,7 @@ import type { HybridSearchResult } from '@/lib/db/types';
 import { PLATFORM_META } from '@/lib/platform';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/input';
 
 export interface ChatMessage {
   id: string;
@@ -22,6 +34,11 @@ interface ChatMessagesProps {
   onOpenItem?: (itemId: string) => void;
   /** Yapısal sorgu sürüyorsa akan mesajda "Arşiv taranıyor…" gösterilir. */
   querying: boolean;
+  /** Akış sürerken mesaj eylemleri kilitlidir. */
+  actionsDisabled?: boolean;
+  onRegenerate?: (messageId: string) => void;
+  onEditMessage?: (messageId: string, text: string) => void;
+  onDeleteMessage?: (messageId: string) => void;
 }
 
 /** "Bulunan Kayıtlar" — yapısal sorgu sonucu satırları. */
@@ -71,8 +88,32 @@ function QueryResultCards({
   );
 }
 
-export function ChatMessages({ messages, onOpenItem, querying }: ChatMessagesProps) {
+export function ChatMessages({
+  messages,
+  onOpenItem,
+  querying,
+  actionsDisabled = false,
+  onRegenerate,
+  onEditMessage,
+  onDeleteMessage,
+}: ChatMessagesProps) {
   const [appliedActionIds, setAppliedActionIds] = useState<Set<string>>(new Set());
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState('');
+  const lastAssistantId =
+    [...messages].reverse().find((m) => m.role === 'assistant')?.id ?? null;
+
+  const cancelEdit = (): void => {
+    setEditingId(null);
+    setEditText('');
+  };
+
+  const saveEdit = (id: string): void => {
+    const text = editText.trim();
+    if (!text) return;
+    onEditMessage?.(id, text);
+    cancelEdit();
+  };
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-6">
@@ -87,6 +128,9 @@ export function ChatMessages({ messages, onOpenItem, querying }: ChatMessagesPro
             ? [actionTag.category]
             : (actionTag.categories ?? [])
           : [];
+        const editing = editingId === m.id;
+        const canRegenerate =
+          m.role === 'assistant' && m.id === lastAssistantId && !m.isStreaming && !!onRegenerate;
 
         return (
           <div
@@ -101,27 +145,52 @@ export function ChatMessages({ messages, onOpenItem, querying }: ChatMessagesPro
             )}
 
             <div
-              className={`flex flex-col gap-2 rounded-xl px-4 py-3 text-sm leading-relaxed ${
-                m.role === 'user'
-                  ? 'max-w-[85%] bg-primary text-primary-foreground'
-                  : 'max-w-full border border-border bg-card text-card-foreground'
+              className={`flex min-w-0 flex-col gap-1 ${
+                m.role === 'user' ? 'max-w-[85%] items-end' : 'max-w-full items-start'
               }`}
             >
-              <div className="whitespace-pre-wrap">
-                {querying && m.isStreaming && !cleanContent ? (
-                  <span className="flex items-center gap-2 text-muted-foreground">
-                    <Loader2 className="size-3.5 animate-spin" />
-                    Arşiv taranıyor…
-                  </span>
+              <div
+                className={`flex w-full flex-col gap-2 rounded-xl px-4 py-3 text-sm leading-relaxed ${
+                  m.role === 'user'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'border border-border bg-card text-card-foreground'
+                }`}
+              >
+                {editing ? (
+                  <div className="flex w-full flex-col gap-2">
+                    <Textarea
+                      value={editText}
+                      onChange={(e) => setEditText(e.target.value)}
+                      rows={3}
+                      aria-label="Mesajı düzenle"
+                      className="min-w-0 bg-background text-foreground"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <Button variant="ghost" size="sm" onClick={cancelEdit}>
+                        Vazgeç
+                      </Button>
+                      <Button size="sm" disabled={!editText.trim()} onClick={() => saveEdit(m.id)}>
+                        Kaydet
+                      </Button>
+                    </div>
+                  </div>
                 ) : (
-                  <>
-                    {cleanContent}
-                    {m.isStreaming && !querying && (
-                      <span className="ml-1 inline-block h-3 w-1.5 animate-pulse bg-primary align-middle" />
+                  <div className="whitespace-pre-wrap">
+                    {querying && m.isStreaming && !cleanContent ? (
+                      <span className="flex items-center gap-2 text-muted-foreground">
+                        <Loader2 className="size-3.5 animate-spin" />
+                        Arşiv taranıyor…
+                      </span>
+                    ) : (
+                      <>
+                        {cleanContent}
+                        {m.isStreaming && !querying && (
+                          <span className="ml-1 inline-block h-3 w-1.5 animate-pulse bg-primary align-middle" />
+                        )}
+                      </>
                     )}
-                  </>
+                  </div>
                 )}
-              </div>
 
               {/* Doğrudan Etiketleme Onay Kartı */}
               {actionTag && (
@@ -254,6 +323,51 @@ export function ChatMessages({ messages, onOpenItem, querying }: ChatMessagesPro
                       );
                     })}
                   </div>
+                </div>
+              )}
+            </div>
+
+              {!m.isStreaming && !editing && (
+                <div className="flex items-center gap-0.5">
+                  {canRegenerate && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 gap-1 px-1.5 text-2xs text-muted-foreground"
+                      disabled={actionsDisabled}
+                      onClick={() => onRegenerate?.(m.id)}
+                    >
+                      <RefreshCw className="size-3" />
+                      Yeniden üret
+                    </Button>
+                  )}
+                  {m.role === 'user' && onEditMessage && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 gap-1 px-1.5 text-2xs text-muted-foreground"
+                      disabled={actionsDisabled}
+                      onClick={() => {
+                        setEditingId(m.id);
+                        setEditText(m.content);
+                      }}
+                    >
+                      <Pencil className="size-3" />
+                      Düzenle
+                    </Button>
+                  )}
+                  {m.role === 'user' && onDeleteMessage && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 gap-1 px-1.5 text-2xs text-muted-foreground hover:text-destructive"
+                      disabled={actionsDisabled}
+                      onClick={() => onDeleteMessage(m.id)}
+                    >
+                      <Trash2 className="size-3" />
+                      Sil
+                    </Button>
+                  )}
                 </div>
               )}
             </div>

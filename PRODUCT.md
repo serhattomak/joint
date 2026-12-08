@@ -81,6 +81,11 @@ Rakip bir ürünün dürüstçe kopyalayamayacağı mekanizma: **kaydetme, indir
   olarak kapsam dışıdır (uzaktan erişim/PWA gelecekte ihtiyaç olursa önce
   Tailscale Serve değerlendirilir). WebSocket yok; durum polling ile tazelenir.
   Ayrıntı: `jointvault/dev/phone-access.md`.
+- **Asistan kontrolü:** akan yanıt `Durdur` ile kesilir; o ana kadarki metin referanslarıyla mesaj
+  olarak kalır (boşsa mesaj yazılmaz). `Yeniden üret` son asistan yanıtını silip son kullanıcı
+  mesajıyla yeniden üretir; kullanıcı mesajı ikinci kez eklenmez. `Düzenle` mesajı günceller ve
+  sonraki tüm mesajları siler; `Sil` onaylıdır, yalnız o mesajı kaldırır. AI kapalıyken bu
+  kontroller çizilmez.
 - Dil: arayüzün tamamı Türkçe; `tr-TR` tarih biçimi ve Türkçe onay/uyarı metinleri.
 
 ## Capabilities and Constraints
