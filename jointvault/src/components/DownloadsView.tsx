@@ -63,6 +63,7 @@ import {
   TURBO_STATUS,
   baseName,
   isToday,
+  retryFailedRows,
   vaultStatus,
   type RowStatus,
   type SortKey,
@@ -850,6 +851,15 @@ export function DownloadsView({
   const doneLimit = 6;
   const doneToday = doneRows.filter((row) => isToday(row.createdAt)).length;
 
+  /** Hatalıları tek tıkla yeniden dene: turbo + yt-dlp, tek Notice özeti. */
+  const handleRetryFailed = async (): Promise<void> => {
+    const count = await retryFailedRows(rows, {
+      resumeTurbo: (job) => handleResume(job),
+      resumeVault: (item) => handleResumeVault(item),
+    });
+    if (count > 0) notice.push({ text: `${count} iş yeniden denendi.`, tone: 'ok' });
+  };
+
   // --- Satır -----------------------------------------------------------------
 
   const rowActions: TransferRowActions = {
@@ -902,6 +912,15 @@ export function DownloadsView({
           <span data-num className="rounded-xs bg-muted px-1.5 font-mono text-2xs text-muted-foreground">
             {lane.rows.length}
           </span>
+          {lane.id === 'error' && (
+            <button
+              type="button"
+              onClick={() => void handleRetryFailed()}
+              className="text-2xs text-primary transition-colors hover:underline"
+            >
+              Hatalıları yeniden dene
+            </button>
+          )}
           <span className="ml-auto font-mono text-2xs text-muted-foreground">
             {isDoneLane
               ? `${doneToday} bugün`

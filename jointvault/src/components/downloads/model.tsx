@@ -43,6 +43,35 @@ export interface VaultTransfer extends BaseTransfer {
 
 export type Transfer = TurboTransfer | VaultTransfer;
 
+export interface RetryFailedHandlers {
+  resumeTurbo: (job: DownloadJob) => void | Promise<void>;
+  resumeVault: (item: Item) => void | Promise<void>;
+}
+
+/**
+ * "Hatalıları yeniden dene" tek düğmesinin çekirdeği: yalnız `error`
+ * satırlarını, motor ayrımı yapmadan sırayla yeniden dener. Bir satırın
+ * hatası diğerlerini durdurmaz; dönen sayı gerçekten yeniden başlatılan iş
+ * sayısıdır (Notice özeti bunu yazar).
+ */
+export async function retryFailedRows(
+  rows: Transfer[],
+  handlers: RetryFailedHandlers,
+): Promise<number> {
+  let retried = 0;
+  for (const row of rows) {
+    if (row.status !== 'error') continue;
+    try {
+      if (row.kind === 'turbo') await handlers.resumeTurbo(row.job);
+      else await handlers.resumeVault(row.item);
+      retried += 1;
+    } catch {
+      // Tek satırın hatası toplu denemeyi durdurmaz.
+    }
+  }
+  return retried;
+}
+
 export const SORT_LABELS: Record<SortKey, string> = {
   newest: 'En yeni',
   oldest: 'En eski',
