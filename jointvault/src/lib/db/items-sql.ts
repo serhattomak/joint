@@ -81,6 +81,35 @@ export function listItemIdsSql(
 }
 
 /**
+ * Defter sayfasının süzmesi: kategori (kendisi + tüm torunları, çözülmüş
+ * kimliklerle) ve Türkçe katlamalı arama. `$N` indeksleri kategori
+ * kimliklerinden sonra devam eder; LIMIT/OFFSET çağıranda `params.length`ten
+ * türetilir (notebook-sql.test.ts bunu gerçek SQLite ile çivler).
+ */
+export function buildNotebookFilter(
+  categoryId: string | null,
+  categoryIds: string[] | null,
+  query = '',
+): { join: string; conds: string[]; params: unknown[] } {
+  const join = categoryId === null ? '' : 'JOIN item_categories ic ON ic.item_id = i.id';
+  const conds: string[] = ['i.deleted_at IS NULL'];
+  const params: unknown[] = [];
+  if (categoryId === null) {
+    conds.push('NOT EXISTS (SELECT 1 FROM item_categories c WHERE c.item_id = i.id)');
+  } else {
+    const ids = categoryIds ?? [categoryId];
+    conds.push(`ic.category_id IN (${inPlaceholders(ids.length, 1)})`);
+    params.push(...ids);
+  }
+  const term = query.trim() ? normalizeSearchText(query) : '';
+  if (term) {
+    conds.push(`i.search_text LIKE $${params.length + 1} ESCAPE '\\'`);
+    params.push(`%${escapeLike(term)}%`);
+  }
+  return { join, conds, params };
+}
+
+/**
  * `listItemsPage` / `listItemIds`'in ortak süzme üretimi.
  *
  * `conds` her zaman `i.deleted_at IS NULL` ile başlar. Kategori kimlikleri

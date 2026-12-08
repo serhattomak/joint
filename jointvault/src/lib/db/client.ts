@@ -19,6 +19,7 @@ import {
   VAULT_STATS_TOTALS_SQL,
   assignCategoryItemsSql,
   buildItemConditions,
+  buildNotebookFilter,
   clearCategoryItemsSql,
   listItemIdsSql,
   normalizeItemSql,
@@ -1834,33 +1835,29 @@ export async function listItemsMissingCategory(): Promise<Item[]> {
 
 /**
  * Defter sayfa kayıtları: item alanları + makale içeriği tek sorguda
- * (sayfa başına 48 satır; N+1 okuma yerine JOIN).
+ * (sayfa başına 48 satır; N+1 okuma yerine JOIN). `q` boş değilse Türkçe
+ * katlamalı arama SQL'de yapılır — sayfa süzülür, toplam da süzülmüş sayıdır.
  */
 export async function listNotebookItems(
   categoryId: string | null,
   limit = 48,
   offset = 0,
   sort: 'new' | 'old' = 'new',
+  q = '',
 ): Promise<{ rows: NotebookItemRow[]; total: number }> {
   const db = await getDb();
   const dir = sort === 'old' ? 'ASC' : 'DESC';
-  const join = categoryId === null ? '' : 'JOIN item_categories ic ON ic.item_id = i.id';
-  const where =
-    categoryId === null ? 'NOT EXISTS (SELECT 1 FROM item_categories c WHERE c.item_id = i.id)' : '';
   // Arşivleme mantığı `listItemsPage` ile aynı: üst seçildiğinde altları da.
   const catIds = categoryId === null ? null : await resolveCategoryFilterIds(categoryId);
-  const filter =
-    categoryId === null
-      ? 'WHERE i.deleted_at IS NULL AND ' + where
-      : `WHERE i.deleted_at IS NULL AND ic.category_id IN (${(catIds ?? []).map((_, i) => `$${i + 1}`).join(',')})`;
-  const params: unknown[] = categoryId === null ? [] : (catIds ?? []);
+  const { join, conds, params } = buildNotebookFilter(categoryId, catIds, q);
+  const filter = `WHERE ${conds.join(' AND ')}`;
   const totals = await db.select<{ count: number }[]>(
     `SELECT COUNT(*) as count FROM items i ${join} ${filter}`,
     params,
   );
   // LIMIT/OFFSET yer tutucuları BAĞLANAN parametre sayısından türetilir:
-  // kategori süzmesindeki `IN (...)` N yer tutucu tüketir; indeksi sabit
-  // yazmak N>=2'de kategori UUID'sini (TEXT) LIMIT'e bağlar ve
+  // kategori süzmesindeki `IN (...)` N, arama da 1 yer tutucu tüketir;
+  // indeksi sabit yazmak N>=2'de kategori UUID'sini (TEXT) LIMIT'e bağlar ve
   // SQLITE_MISMATCH (kod 20) verir. Yalnız alt kategorisi olan bir kategori
   // seçilince tetiklenir; N=1'de sabit indeks tesadüfen doğrudur.
   const base = params.length + 1;

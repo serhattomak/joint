@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { runMigrations, type MigrationExecutor } from './migrations';
+import { buildNotebookFilter } from './items-sql';
 
 /*
  * `listNotebookItems`in LIMIT/OFFSET yer tutucu aritmetiği — GERÇEK hata üzerine.
@@ -65,6 +66,15 @@ beforeAll(async () => {
   db.exec("INSERT INTO item_categories (item_id,category_id) VALUES ('i1','ekonomi')");
   db.exec("INSERT INTO item_categories (item_id,category_id) VALUES ('i2','ekonomi-alt')");
   db.exec("INSERT INTO item_categories (item_id,category_id) VALUES ('i3','baska')");
+
+  // Defter araması: search_text Türkçe katlanmış halidir (yazma anında üretilir).
+  db.exec("INSERT INTO categories (id,name,parent_id) VALUES ('yemek','Yemek',NULL)");
+  db.exec("INSERT INTO items (id,url,platform,search_text) VALUES ('p1','https://p1','x','pizza tarifi')");
+  db.exec("INSERT INTO items (id,url,platform,search_text) VALUES ('p2','https://p2','x','pizza gunlugu')");
+  db.exec("INSERT INTO items (id,url,platform,search_text) VALUES ('p3','https://p3','x','sutlu tatli')");
+  db.exec("INSERT INTO items (id,url,platform,search_text) VALUES ('p4','https://p4','x','yuzde 100 islem')");
+  db.exec("INSERT INTO item_categories (item_id,category_id) VALUES ('p1','yemek')");
+  db.exec("INSERT INTO item_categories (item_id,category_id) VALUES ('p3','yemek')");
 });
 
 /** Üretimdeki kural: LIMIT/OFFSET indeksleri bağlanan parametre sayısından türer. */
@@ -106,5 +116,50 @@ describe('listNotebookItems — LIMIT/OFFSET yer tutucu aritmetiği', () => {
       .prepare(bindPluginStyle(pageSqlFor(1), ['baska', 48, 0]))
       .all() as { item_id: string }[];
     expect(rows.map((r) => r.item_id)).toEqual(['i3']);
+  });
+});
+
+/** Üretim süzmesi + gerçek sayfalama: `listNotebookItems` ile aynı $N aritmetiği. */
+const notebookPage = (categoryId: string | null, categoryIds: string[] | null, q: string): string[] => {
+  const { join, conds, params } = buildNotebookFilter(categoryId, categoryIds, q);
+  const base = params.length + 1;
+  const sql = `SELECT i.id FROM items i ${join} WHERE ${conds.join(' AND ')}
+    ORDER BY i.created_at DESC LIMIT $${base} OFFSET $${base + 1}`;
+  const rows = db.prepare(bindPluginStyle(sql, [...params, 48, 0])).all() as { id: string }[];
+  return rows.map((r) => r.id).sort();
+};
+
+describe('listNotebookItems — arama parametresi (q)', () => {
+  it('kaynak: sorgu q parametresini saf süzme üretecine verir', () => {
+    expect(notebookBody).toMatch(/q = ''/);
+    expect(notebookBody).toMatch(/buildNotebookFilter\(/);
+    // LIMIT/OFFSET hâlâ bağlanan parametre sayısından türer; q bunu bozmaz.
+    expect(notebookBody).toMatch(/params\.length/);
+  });
+
+  it('q yalnız eşleşen satırları döndürür (kategori filtresi yokken)', () => {
+    expect(notebookPage(null, null, 'pizza')).toEqual(['p2']);
+  });
+
+  it('Türkçe katlama: PİZZA da pizza ile eşleşir', () => {
+    expect(notebookPage(null, null, 'PİZZA')).toEqual(['p2']);
+  });
+
+  it('kategori filtresi ve q birlikte çalışır', () => {
+    expect(notebookPage('yemek', ['yemek'], 'pizza')).toEqual(['p1']);
+  });
+
+  it('q boşken kategori filtresi tek başına çalışır', () => {
+    expect(notebookPage('yemek', ['yemek'], '')).toEqual(['p1', 'p3']);
+  });
+
+  it('LIKE jokerleri kaçırılır: % her satırı eşlemez', () => {
+    expect(notebookPage(null, null, '%')).toEqual([]);
+    // Kaçırılmasaydı `%100%%` "yuzde 100 islem"i de eşlerdi.
+    expect(notebookPage(null, null, '100%')).toEqual([]);
+  });
+
+  it('boşluktan ibaret q filtre uygulamaz', () => {
+    expect(notebookPage(null, null, '   ')).toEqual(['p2', 'p4']);
   });
 });
