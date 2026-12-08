@@ -105,8 +105,8 @@ Bu davranış 26.8.3 ile ölçüldü (bkz. §9).
 
 ```
 src-tauri/src/conversion/
-  mod.rs       # convert_file, convert_cancel, conversion_scan_dir, conversion_inspect
-               # iş kaydı, ilerleme olayı, biçim doğrulama, hata eşleme
+  mod.rs       # convert_file, media_job_cancel, conversion_scan_dir, conversion_inspect
+               # iş kaydı (Araçlar da aynı kaydı kullanır), ilerleme olayı, biçim doğrulama
   media.rs     # ffmpeg argümanları, ses/video/GIF, görsel dönüşümü
   office.rs    # LibreOffice çözümleme, filtre/parametre üretimi, süreç yönetimi
   pdf.rs       # PDFium bağlama, metin/düzen çıkarma, rasterleştirme, lopdf araçları
@@ -119,24 +119,31 @@ src-tauri/src/conversion/
 - `convert_file` tek giriş noktasıdır. `target` uzantısı ve `source` türü backend'de yeniden
   doğrulanır; arayüz matrisi tek başına güven sınırı değildir.
 - İlerleme: `convert-progress` olayı `{ jobId, percent, phase }` yayar. Eski `convert_media`
-  tüketicileri `phase` alanını yok sayar.
-- İptal: `convert_cancel` işin `CommandChild`'ını öldürür; saf Rust işleri sayfa/ satır
-  sınırlarında `AtomicBool` okur.
+  tüketicileri `phase` alanını yok sayar. Araçlar kendi olaylarında (`merge-progress`,
+  `silence-progress`, `gif-progress`, `whisper-progress`) aynı `phase` alanını taşır.
+- İptal: `media_job_cancel` işin `CommandChild`'ını öldürür; saf Rust işleri sayfa/satır
+  sınırlarında `AtomicBool` okur. Araçlar aynı `ConversionState` kaydını kullanır; kuyrukta
+  bekleyen iş iptal edilirse hiç başlamaz. İptal/hata yarım çıktıyı siler.
 - Çıktı çakışması: hedef varsa ` (2)`, ` (3)`… eklenir; kaynak dosyanın üzerine yazılmaz.
+  Araç çıktı adları deterministiktir; iptal/hata hâlinde yalnız bu işin oluşturduğu yeni dosya
+  silinir (önceden var olan aynı adlı dosya korunur).
 
 ### 5.2 Arayüz
 
 ```
 src/components/conversion/
   ConversionSources.tsx   # arşiv + harici + klasör kaynakları, seçim
-  ConversionTarget.tsx    # hedef biçim ızgarası + seçenekler + çıktı yolu
+  ConversionTarget.tsx    # hedef biçim ızgarası + preset + seçenekler + çıktı + tahmin
+  ConversionPresets.tsx   # adlandırılmış ayar kaydet/uygula/yeniden adlandır/sil
   ConversionJobs.tsx      # iş listesi, satır ilerlemesi, sonuçlar
   PdfTools.tsx            # birleştir/ayır/sıkıştır/döndür/görsellerden PDF
-  ConversionHistory.tsx   # kalıcı geçmiş
+  ConversionHistory.tsx   # ortak medya işi geçmişi (tür süzmesi, eksik dosya, tekrar çalıştır)
 src/components/ConversionStudio.tsx
-src/lib/conversion.ts     # biçim kataloğu, algılama, hedef matrisi, varsayılanlar
+src/lib/conversion.ts     # biçim kataloğu, algılama, hedef matrisi, varsayılanlar, kayıt→ayar
+src/lib/conversion-estimate.ts # saf çıktı boyutu tahmini
+src/lib/conversion-presets.ts  # preset çekirdeği + localStorage
+src/lib/media-jobs.ts     # iş türü, ayar özeti, süre, geçmiş satırı
 src/lib/conversion-run.ts # invoke + ilerleme aboneliği + iptal
-src/lib/conversion-history.ts # DB kayıtları
 ```
 
 - Tek sayfa kabuğu `PageSurface`; sekmeler `Tabs`; satırlar `settings-card` + hairline.
@@ -148,7 +155,8 @@ src/lib/conversion-history.ts # DB kayıtları
 
 ## 6. Veri modeli
 
-`migration 10`:
+`migration 10` temel tabloyu kurar; `migration 17` tek tabloyu **medya işi geçmişi**ne genişletir.
+Araçlar ikinci bir tablo/görünüm açmaz; tür süzmesi `job_kind` ile yapılır.
 
 ```sql
 CREATE TABLE IF NOT EXISTS conversion_jobs (
@@ -161,9 +169,15 @@ CREATE TABLE IF NOT EXISTS conversion_jobs (
   error_message TEXT,
   size_bytes INTEGER,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  finished_at TEXT
+  finished_at TEXT,
+  -- migration 17:
+  job_kind TEXT NOT NULL DEFAULT 'convert', -- convert|pdf|merge|silence|gif|embed|extract|transcribe
+  inputs_json TEXT NOT NULL DEFAULT '[]',   -- çok girdili işlerin tam listesi
+  settings_json TEXT NOT NULL DEFAULT '{}', -- preset/tekrar çalıştırma ayarları
+  duration_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_conversion_jobs_created ON conversion_jobs(created_at);
+CREATE INDEX IF NOT EXISTS idx_conversion_jobs_kind_created ON conversion_jobs(job_kind, created_at);
 ```
 
 Geçmiş kaydı başarısız olursa dönüşüm sonucu geri alınmaz; kullanıcıya bilgi bildirimi
@@ -227,3 +241,10 @@ test çıktısı ve geçmiş satırı temizlendi.
 6. **Tek seferde tek ağır motor:** sıralı kuyruk; iptal her işin kendi çocuk sürecini öldürür.
 7. **Aynı biçime dönüşüm serbest:** kalite düşürme ve ses ayırma senaryoları için.
 8. **Yeni npm paketi yok:** arayüz mevcut primitiflerle kurulur.
+9. **Tek medya işi geçmişi (P2-10):** `conversion_jobs` `job_kind/inputs/settings/duration`
+   ile genişletildi; Araçlar ve Dönüştürücü aynı satırları tür süzmesiyle okur.
+10. **Geçmişten tekrar = ön-doldur:** otomatik başlatma yok; kullanıcı ayarı görüp `Dönüştür`e basar.
+11. **Preset localStorage'da:** `jv-convert-presets`; arşiv verisi değil, arayüz tercihi.
+    Bozuk kayıt uygulamayı düşürmez; "Varsayılana dön" anahtarı siler.
+12. **Boyut tahmini saf oran:** kaynak boyutu × hedef/ayar katsayısı; "tahmini" etiketi zorunlu,
+    kaynak boyutu yoksa tahmin gösterilmez.

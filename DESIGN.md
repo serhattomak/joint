@@ -775,7 +775,16 @@ Dönüştürücü bir **montaj masasıdır**: solda malzeme, ortada ayar, sağda
   kbps · aralık); "Düzenle" açınca `FieldGroup` blokları görünür. Kapalıyken de yürürlükteki
   ölçü okunur. Hedefe göre yalnız gerçekten etkili seçenekler çizilir (GIF'te ses/çözünürlük
   yoktur).
+- **Preset:** biçim karolarının üstünde tek satır: `Preset` seçimi + `Kaydet` + `Yönet`.
+  Kayıt adlandırılır, `jv-convert-presets` altında kalıcıdır; uygula hedef + ayarları birlikte
+  yükler. Yeniden adlandırma ve silme satır içidir; silme `ConfirmDialog` ister. Preset hedefi
+  seçili kaynakların ortak biçimlerinden biri değilse uygulanmaz ve tek satır hata yazılır.
+  "Varsayılana dön" bu anahtarı da siler.
 - **Çıktı:** ayrı kutu değil, `Çıktı` satırı + mono yol; klasör seçimi ve sıfırlama aynı satırda.
+- **Tahmini boyut:** çıktı yolunun altında `Tahmini çıktı ~X` yazar; yanında "Tahmin; gerçek
+  boyut içeriğe ve biçime göre değişir." cümlesi durur. Tahmin kaynak dosya boyutundan saf
+  oranla üretilir; kaynak boyutu bilinmiyorsa "kaynak boyutu bilinmiyor" denir. Hiçbir yerde
+  kesin boyut vaadi yoktur.
 - **Çalıştırma çubuğu (`ConversionRunBar`):** kartın ayağında; solda `N kaynak → .biçim`
   özeti, sağda birincil eylem. Sürerken aynı yer toplam ilerleme + yüzde + `İptal` olur.
   `Ctrl/Cmd+Enter` birincil eylemi çalıştırır.
@@ -785,12 +794,38 @@ Dönüştürücü bir **montaj masasıdır**: solda malzeme, ortada ayar, sağda
 - **PDF araçları:** tek `settings-card`; üstte araç karoları, altta iki bölge (dosyalar ·
   ayarlar + çıktı; dar kartta alt alta), en altta aynı çalıştırma çubuğu. Dosya sırası
   numaralıdır; sonuçlar aynı kartın alt şeridinde listelenir. Modal yok.
-- **Geçmiş:** en son 50 iş; satırda durum damgası + kaynak adı + hedef etiketi, sağda tarih
-  (`data-num`) ve "göster". Boş durum öğretir.
+- **Geçmiş:** en son 50 iş; satırda tür etiketi (`Dönüştürme` / `PDF aracı`), kaynak adı,
+  çıktı adı ve ayar özeti, sağda tarih (`data-num`) ve süre. Dosya diskte yoksa satır
+  "çıktı silinmiş" / "kaynak silinmiş" der; `Klasörde göster` çizilmez. Boş durum öğretir.
+- **Tekrar çalıştır:** geçmiş satırındaki `Tekrar çalıştır` formu doldurur (kaynak seçimi +
+  hedef + ayarlar) ve `Dönüştür` sekmesine geçer; işi **kendiliğinden başlatmaz**. Kaynak
+  dosyalardan biri yoksa form doldurulmaz, tek satır hata verilir. PDF işi aynı yolla PDF
+  araçları sekmesine yüklenir.
 - **Bileşen kapısı:** motor eksikse satır hatası yerine kurulum diyaloğu açılır; kurulunca iş
   kendiliğinden yeniden denenir. Kurulamayan bileşende dürüst metin gösterilir.
 - **Hareket:** iş satırı girişi `ease-out` + opaklık; ilerleme yalnız genişlikle akar. Azaltılmış
   harekette geçişler sadeleşir, işlev kaybolmaz.
+
+## Araçlar (bağlayıcı)
+
+Araçlar tam-sayfa `PageSurface` (4xl) + tek `settings-card` liste; altta **Araç geçmişi**.
+Birleştir, sessizlik kırpma, GIF/WebM ve altyazı işleri burada yaşar; yinelenen/yetim taraması
+çıktı üretmediği için geçmişe yazılmaz.
+
+- **Tek geçmiş:** Araçlar ve Dönüştürücü aynı `conversion_jobs` satırlarını tür süzmesiyle
+  okur; ikinci bir geçmiş tablosu/görünümü yoktur. Araç satırı tür etiketi, kaynak, çıktı,
+  ayar özeti, durum ve süre taşır. Temizleme yalnız o yüzeyin türlerini siler.
+- **İptal ve ilerleme standardı:** uzun işler tek ortak iş kaydıyla (`ConversionState`)
+  çalışır; `İptal` çalışan süreci öldürür, sırada bekleyen iş hiç başlamaz. İlerleme faz
+  sözcüğü + yüzde olarak satır içinde akar (birleştirme, sessizlik tespiti/kırpma, GIF palet/
+  kodlama, altyazı ses/yazıya dökme). İptal veya hata yarım çıktıyı siler; geçici concat
+  listesi ve GIF paleti de temizlenir.
+- **Geçmişten doldur:** satırdaki `Tekrar çalıştır` ilgili aracı açar ve girdileri + ayarları
+  forma yükler; iş **kendiliğinden başlamaz**. Girdi dosyalarından biri yoksa form doldurulmaz,
+  tek satır hata verilir. Araç kullanım kılavuzu/örnek dosya bu sürümde bilinçli olarak yoktur.
+- **Altyazı kararı korunur:** üretilen/çıkarılan SRT arşive `converted_path` olarak bağlanmaz
+  (oynatıcıyı bozar); yalnız gömülü MP4 bağlanır.
+
 
 ## Terimler
 
@@ -825,15 +860,17 @@ Koordinatlar `jointvault/` köküne göredir.
 - **Tam-sayfa yüzeyler:** `CollectionsView` · `NotebookView` · `DownloadsView` · `SyncView` · `StatsView` ·
   `ToolboxHub` (+ `MergeTool`/`SilenceTool`/`GifTool`/`SubtitleTool`/`DuplicatesView`) ·
   `ConversionStudio` (+ `components/conversion/*` — `ChoiceTile` ortak seçim karosu,
-  `ConversionRunBar` çalıştırma çubuğu, Kaynaklar/Hedef/İşler/PDF araçları/Geçmiş) ·
-  `SettingsView`.
+  `ConversionRunBar` çalıştırma çubuğu, `ConversionPresets` kayıtlı ayarlar, Kaynaklar/Hedef/
+  İşler/PDF araçları/Geçmiş) · `SettingsView`.
 - **İndirme şeridi:** `src/components/DownloadStrip.tsx` (araç çubuğunun altındaki tek satır;
   iki motorun işlerini toplar, `download-progress` bitişi bildirmediği için bitişi
   `lib/downloads.ts` → `DOWNLOADS_CHANGED_EVENT` taşır).
 - **Yardımcılar:** `lib/nav-history.ts` (geri/ileri) · `lib/use-drag-dismiss.ts` (çekip-kapat) ·
   `lib/theme.ts` (tema) · `lib/platform.ts` (platform mürekkebi) · `lib/playback.ts` (kaldığı yerden
   devam) · `lib/subtitles.ts` (SRT→WebVTT, aday yollar) · `lib/reader.ts` (yazı boyutu, alıntı→not) ·
-  `lib/article-export.ts` (makale Markdown).
+  `lib/article-export.ts` (makale Markdown) · `lib/media-jobs.ts` (iş türü/ayar özeti/süre) ·
+  `lib/conversion-presets.ts` (kalıcı preset çekirdeği) ·
+  `lib/conversion-estimate.ts` (saf boyut tahmini).
 - **CSS yardımcıları (`index.css`):** `material-rail|toolbar|sheet` · `settings-card` ·
   `transfer-row` · `record-band` · `cv-card` · `cv-row` · `skeleton-paper` · `scroll-edge-b`.
 - **Eklenti:** `extension/popup.html` ve `extension/options.html` bu sözlüğü ve `@theme`
