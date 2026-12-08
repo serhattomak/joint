@@ -254,3 +254,41 @@ Yükleme tamamlanınca `items` tablosuna kayıt düşer:
 - Aynı içerik eşzamanlı iki yüklemede tekilleştirme yarışı olabilir (tekil indeks yok).
 - İçerik özeti yükleme bitince dosya bir kez okunarak hesaplanır (büyük dosyada
   fazladan bir disk okuması).
+
+## v3 kararları (HTTPS/PWA ve WebSocket)
+
+### HTTPS/PWA spike — uygulanmadı
+
+P2-7 kapsamında HTTPS/PWA **uygulanmaz**; karar kullanıcıya aittir. Spike
+karşılaştırması:
+
+| Seçenek | Efor | Sürtünme | Güvenlik | Not |
+|---|---|---|---|---|
+| HTTP'de kal, PWA yok | 0 | Yok | LAN içinde düz metin Bearer; Host/Origin kapıları var | Bugünkü durum. Service worker, ana ekrana ekleme ve çevrimdışı kabuk yok. |
+| Kendinden imzalı sertifika + telefona kurulum | Orta-yüksek | Yüksek | Trafik şifreli; kullanıcı CA'yı telefona kurup güvenmeli | iOS'ta profil + "tam güven"; Android 7+ kullanıcı CA'sı bazı uygulamalarda güvenilmez; IP/mDNS adı değişince SAN yenileme. Yeni TLS bağımlılıkları gerekir. |
+| Ters proxy / Tailscale | Orta | Orta (her iki cihaza uygulama/hesap) | Uçtan uca şifreli, tanınmış sertifika | `tailscale serve` ile `https://<makine>.<tailnet>.ts.net`; telefona sertifika kurulmaz. İnternet/hesap bağımlılığı; tamamen çevrimdışı LAN'da çalışmaz. Yerel Caddy iç CA'sı yine telefona CA kurulumu ister. |
+| Genel alan adı + DNS-01 sertifika | Yüksek | Orta | Tanınmış sertifika | Alan adı, DNS API'si ve internet gerekir; "bulutsuz, hesapsız" vaadiyle çelişir. |
+
+**Öneri:** HTTP'de kalınır; PWA/service worker ertelenir. Gerekçe: tek
+kullanıcılı güvenilir LAN, mevcut cihaz token'ı + Host/Origin kapıları ve sıfır
+kurulum sürtünmesi. Uzaktan erişim veya PWA gerçek bir ihtiyaç olursa **önce
+Tailscale Serve** değerlendirilir (tanınmış sertifika, telefona CA kurulmaz);
+kendinden imzalı sertifika yalnız çevrimdışı zorunlu senaryoda, kurulum
+rehberiyle ikinci seçenektir.
+
+### WebSocket mi polling mi?
+
+**Karar: polling kalır.** Telefon sayfası durumu 3 sn'de, transfer listesini
+2 sn'de yoklar. Gerekçe:
+
+- Tek kullanıcı, birkaç cihaz ve LAN gecikmesi (~1–5 ms); 2 sn'lik küçük JSON
+  yoklaması ölçülebilir yük değil.
+- Polling çevrimdışı algılama, yeniden bağlanma ve sekme gizlenince durma
+  davranışını zaten taşıyor; WebSocket yeniden bağlanma/backoff/heartbeat ve
+  axum `ws` özelliği + istemci kodu getirir.
+- Sunucu durumu seyrek değişiyor (transfer ilerlemesi, kütüphane düzenlemesi
+  kullanıcı tetikli). Anlık çoklu izleyici veya 100 ms altı ilerleme ihtiyacı
+  yok.
+- Gelecekte gerekirse aynı Bearer/Host/Origin kapıları arkasında SSE veya
+  WebSocket eklenir; bugünkü sözleşme değişmez.
+
