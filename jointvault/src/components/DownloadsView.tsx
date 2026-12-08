@@ -46,6 +46,10 @@ import {
   uniqueDownloadPath,
   useDownloadProgress,
   DOWNLOADS_CHANGED_EVENT,
+  cancelMediaDownload,
+  clearMediaPausing,
+  markMediaPausing,
+  resumeDownload,
   startDownload,
 } from '@/lib/downloads';
 import { describeError } from '@/lib/errors';
@@ -150,6 +154,9 @@ export function DownloadsView({
   const lastPersistRef = useRef<Record<string, number>>({});
   // İş başına kendiliğinden yeniden deneme sayacı.
   const attemptsRef = useRef<Record<string, number>>({});
+  // Duraklatılan yt-dlp işleri: geç gelen ilerleme olayı damgayı "iniyor"a
+  // geri çevirmesin. Devam'da temizlenir.
+  const vaultCancelling = useRef<Set<string>>(new Set());
   // İlerleme olayı, listede olmayan bir işi işaret edebilir: o an listeyi tazeleriz.
   const jobsRef = useRef<DownloadJob[]>([]);
   // Ayarlar, `useCallback([])` içinden okunur: ref üzerinden güncel tutulur.
@@ -213,6 +220,7 @@ export function DownloadsView({
 
   useDownloadProgress(
     useCallback((e: { itemId: string; percent: number; speed?: string | null; eta?: string | null }) => {
+      if (vaultCancelling.current.has(e.itemId)) return;
       setVaultPercent((p) => ({ ...p, [e.itemId]: e.percent }));
       setVaultMeta((m) => ({ ...m, [e.itemId]: { speed: e.speed, eta: e.eta } }));
       // İlk olay kuyruk→iniyor geçişini yazar (indirme başına bir kez).
@@ -417,11 +425,60 @@ export function DownloadsView({
   };
 
   /**
+   * yt-dlp Duraklat: süreci öldürür; dosya ve `.part` diskte kalır. Durum
+   * yalnız süreç gerçekten durduysa `paused` yazılır — iş arada bittiyse
+   * `startDownload`'un yazdığı sonuç (`done`) ezilmez.
+   */
+  const handlePauseVault = async (item: Item): Promise<void> => {
+    vaultCancelling.current.add(item.id);
+    markMediaPausing(item.id);
+    try {
+      const stopped = await cancelMediaDownload(item.id);
+      if (!stopped) {
+        vaultCancelling.current.delete(item.id);
+        clearMediaPausing(item.id);
+        await reloadVaultItems(true);
+        return;
+      }
+      await setDownloadState(item.id, { status: 'paused', error: null });
+      setVaultItems((prev) =>
+        prev.map((it) =>
+          it.id === item.id
+            ? { ...it, download_status: 'paused', download_error: null }
+            : it,
+        ),
+      );
+    } catch (e) {
+      vaultCancelling.current.delete(item.id);
+      clearMediaPausing(item.id);
+      notice.push({ text: describeError(e, 'Duraklatılamadı.'), tone: 'error' });
+    }
+  };
+
+  /** yt-dlp Devam: son format/ayarla kaldığı yerden sürer (`--continue`). */
+  const handleResumeVault = (item: Item): void => {
+    markedActiveRef.current.delete(item.id);
+    vaultCancelling.current.delete(item.id);
+    clearMediaPausing(item.id);
+    setVaultPercent((p) => ({ ...p, [item.id]: 0 }));
+    setVaultItems((prev) =>
+      prev.map((it) =>
+        it.id === item.id
+          ? { ...it, download_status: 'queued', download_error: null }
+          : it,
+      ),
+    );
+    void resumeDownload(item.id, item.url);
+  };
+
+  /**
    * Hatalı arşiv indirmesini yeniden dener. Tür **tahmin edilmez**: linkin
    * gerçek formatları sunulur — tahmin, ses kaydını video sanıp indirmeyi kırardı.
    */
   const retryVaultDownload = async (item: Item): Promise<void> => {
     markedActiveRef.current.delete(item.id);
+    vaultCancelling.current.delete(item.id);
+    clearMediaPausing(item.id);
     setVaultItems((prev) =>
       prev.map((it) =>
         it.id === item.id ? { ...it, download_status: 'queued', download_error: null } : it,
@@ -435,11 +492,17 @@ export function DownloadsView({
     for (const job of jobs.filter((j) => j.status === 'active')) {
       await handlePause(job);
     }
+    for (const item of vaultItems.filter((it) => it.download_status === 'active')) {
+      await handlePauseVault(item);
+    }
   };
 
   const handleResumeAll = async () => {
     for (const job of jobs.filter((j) => j.status === 'paused' || j.status === 'queued')) {
       await handleResume(job);
+    }
+    for (const item of vaultItems.filter((it) => it.download_status === 'paused')) {
+      handleResumeVault(item);
     }
   };
 
@@ -735,10 +798,14 @@ export function DownloadsView({
     () => selectedJobs.reduce((sum, job) => sum + (job.file_size || 0), 0),
     [selectedJobs],
   );
-  const canPauseSelected = selectedJobs.some((job) => job.status === 'active');
-  const canResumeSelected = selectedJobs.some(
-    (job) => job.status === 'paused' || job.status === 'error',
-  );
+  const canPauseSelected =
+    selectedJobs.some((job) => job.status === 'active') ||
+    selectedItems.some((item) => item.download_status === 'active');
+  const canResumeSelected =
+    selectedJobs.some((job) => job.status === 'paused' || job.status === 'error') ||
+    selectedItems.some(
+      (item) => item.download_status === 'paused' || item.download_status === 'error',
+    );
   const selectedLiveCount = selectedJobs.length + selectedItems.length;
 
   const toggleSelected = (key: string): void => {
@@ -763,11 +830,19 @@ export function DownloadsView({
     for (const job of selectedJobs) {
       if (job.status === 'active') await handlePause(job);
     }
+    for (const item of selectedItems) {
+      if (item.download_status === 'active') await handlePauseVault(item);
+    }
   };
 
   const handleResumeSelected = async (): Promise<void> => {
     for (const job of selectedJobs) {
       if (job.status === 'paused' || job.status === 'error') await handleResume(job);
+    }
+    for (const item of selectedItems) {
+      if (item.download_status === 'paused' || item.download_status === 'error') {
+        handleResumeVault(item);
+      }
     }
   };
 
@@ -782,6 +857,8 @@ export function DownloadsView({
     toggleExpanded,
     pause: (job) => void handlePause(job),
     resume: (job) => void handleResume(job),
+    pauseVault: (item) => void handlePauseVault(item),
+    resumeVault: (item) => handleResumeVault(item),
     retryVault: (item) => void retryVaultDownload(item),
     copyText: (text, label) => void copyText(text, label),
     open,

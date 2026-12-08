@@ -29,6 +29,10 @@ export interface TransferRowActions {
   toggleExpanded: (key: string) => void;
   pause: (job: DownloadJob) => void;
   resume: (job: DownloadJob) => void;
+  /** yt-dlp işini süreç düzeyinde duraklatır (dosya silinmez). */
+  pauseVault: (item: Item) => void;
+  /** yt-dlp işini kaldığı yerden sürdürür (`--continue`). */
+  resumeVault: (item: Item) => void;
   retryVault: (item: Item) => void;
   copyText: (text: string, label: string) => void;
   open: (path: string) => void;
@@ -77,8 +81,8 @@ export function TransferRow({ row, selected, expanded, downloadDir, chunks, acti
           <Button
             size="icon-sm"
             variant="ghost"
-            aria-label="Başlat"
-            title="Başlat"
+            aria-label={row.status === 'paused' ? 'Devam' : 'Başlat'}
+            title={row.status === 'paused' ? 'Devam' : 'Başlat'}
             onClick={() => actions.resume(row.job)}
           >
             <Play className="size-3.5 text-emerald-500" />
@@ -111,6 +115,32 @@ export function TransferRow({ row, selected, expanded, downloadDir, chunks, acti
       );
     }
 
+    if (row.status === 'active') {
+      return (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Duraklat"
+          title="Duraklat"
+          onClick={() => actions.pauseVault(row.item)}
+        >
+          <Pause className="size-3.5 text-amber-500" />
+        </Button>
+      );
+    }
+    if (row.status === 'paused') {
+      return (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Devam"
+          title="Devam"
+          onClick={() => actions.resumeVault(row.item)}
+        >
+          <Play className="size-3.5 text-emerald-500" />
+        </Button>
+      );
+    }
     if (row.status === 'error') {
       return (
         <Button
@@ -119,7 +149,7 @@ export function TransferRow({ row, selected, expanded, downloadDir, chunks, acti
           className="h-8 gap-1 text-xs"
           onClick={() => actions.retryVault(row.item)}
         >
-          <RotateCw className="size-3.5" /> Dene
+          <RotateCw className="size-3.5" /> Yeniden dene
         </Button>
       );
     }
@@ -328,9 +358,11 @@ export function TransferRow({ row, selected, expanded, downloadDir, chunks, acti
                     : row.status === 'paused'
                       ? 'Duraklatıldı'
                       : 'Yeniden denenebilir'
-                : [row.speedText, row.etaText ? `kalan ${row.etaText}` : null]
-                    .filter(Boolean)
-                    .join(' · ') || 'yt-dlp'}
+                : row.status === 'paused'
+                  ? 'Duraklatıldı'
+                  : [row.speedText, row.etaText ? `kalan ${row.etaText}` : null]
+                      .filter(Boolean)
+                      .join(' · ') || 'yt-dlp'}
             </span>
             <span className="truncate">
               {row.kind === 'turbo'
