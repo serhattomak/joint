@@ -88,9 +88,9 @@ const buttonByText = (text: string): HTMLButtonElement | undefined =>
   );
 
 const typeInto = async (input: HTMLInputElement, value: string): Promise<void> => {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.bind(input);
   await act(async () => {
-    setter?.call(input, value);
+    setter?.(value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
@@ -117,12 +117,12 @@ describe('RuleStrip — akıllı koleksiyon', () => {
       save?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
-    expect(createSmartCollection).toHaveBeenCalledWith('Favori YouTube', {
-      platform: 'youtube',
-      categoryId: 'c1',
-      favorite: true,
-      sort: 'title',
-    });
+    expect(vi.mocked(createSmartCollection).mock.calls).toEqual([
+      [
+        'Favori YouTube',
+        { platform: 'youtube', categoryId: 'c1', favorite: true, sort: 'title' },
+      ],
+    ]);
     expect(onSmartCreated).toHaveBeenCalledTimes(1);
   });
 
@@ -134,6 +134,6 @@ describe('RuleStrip — akıllı koleksiyon', () => {
     });
     const save = buttonByText('Kaydet');
     expect((save as HTMLButtonElement | undefined)?.disabled).toBe(true);
-    expect(createSmartCollection).not.toHaveBeenCalled();
+    expect(vi.mocked(createSmartCollection).mock.calls).toHaveLength(0);
   });
 });

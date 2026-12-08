@@ -730,6 +730,7 @@ function App() {
                       showAll();
                       setTagId(tId);
                     }}
+                    onSelectSmart={applySmart}
                   />
                 </div>
               ) : route === 'stats' ? (

@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Bookmark,
   Check,
   FolderKanban,
+  Image as ImageIcon,
+  ListFilter,
   Move,
   Pencil,
   Plus,
@@ -25,8 +29,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { Input, Textarea } from '@/components/ui/input';
 import { PageSurface } from '@/components/ui/page-surface';
+import { Stamp } from '@/components/ui/stamp';
 import {
   createCategory,
   createCollection,
@@ -36,21 +41,32 @@ import {
   getItemIdsForTag,
   listCategoriesWithCounts,
   listCollectionsWithCounts,
+  listItemsPage,
+  listSmartCollections,
   listTagsWithCounts,
   mergeCategories,
   mergeTags,
   moveCategory,
+  moveCollection,
   purgeTaxonomy,
   removeCategory,
   removeCollection,
+  removeSmartCollection,
   removeTag,
   updateCategory,
   updateCollection,
+  updateCollectionDetails,
+  updateSmartCollectionName,
   updateTag,
   type CategoryWithCount,
   type CollectionWithCount,
+  type SmartCollectionWithFilter,
   type TagWithCount,
 } from '@/lib/db/client';
+import { describeError } from '@/lib/errors';
+import { PLATFORM_META } from '@/lib/platform';
+import type { Platform } from '@/lib/platform';
+import { describeSmartFilter } from '@/lib/smart-filter';
 import { createBackup } from '@/lib/db/backup';
 import { CategoryTree } from '@/components/CategoryTree';
 import { Popover, PopoverContent, PopoverGroupLabel, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
@@ -64,17 +80,19 @@ import {
   purgePreview as taxonomyPurgePreview,
 } from '@/lib/taxonomy-purge';
 
-export type CollectionsTabKey = 'collections' | 'categories' | 'tags';
+export type CollectionsTabKey = 'collections' | 'categories' | 'tags' | 'smart';
 
 export interface CollectionsViewProps {
   onClose?: () => void;
   onSelectCollection?: (collectionId: string) => void;
   onSelectCategory?: (categoryId: string) => void;
   onSelectTag?: (tagId: string) => void;
+  /** Akıllı koleksiyonu arşive uygular (geçerli filtre varsa). */
+  onSelectSmart?: (smart: SmartCollectionWithFilter) => void;
   initialTab?: CollectionsTabKey;
 }
 
-type DeleteKind = 'collection' | 'category' | 'tag';
+type DeleteKind = 'collection' | 'category' | 'tag' | 'smart';
 
 const DELETE_CONFIRM_TEXT: Record<DeleteKind, { title: string; description: string }> = {
   collection: {
@@ -88,6 +106,10 @@ const DELETE_CONFIRM_TEXT: Record<DeleteKind, { title: string; description: stri
   tag: {
     title: 'Etiket silinsin mi?',
     description: 'Etiket tüm kayıtlardan temizlenir; kayıtlarınız silinmez.',
+  },
+  smart: {
+    title: 'Akıllı koleksiyon silinsin mi?',
+    description: 'Yalnız kayıtlı filtre silinir; arşivdeki kayıtlar etkilenmez.',
   },
 };
 
@@ -112,6 +134,7 @@ export function CollectionsView({
   onSelectCollection,
   onSelectCategory,
   onSelectTag,
+  onSelectSmart,
   initialTab = 'collections',
 }: CollectionsViewProps) {
   const [activeTab, setActiveTab] = useState<CollectionsTabKey>(initialTab);
@@ -120,6 +143,18 @@ export function CollectionsView({
   const [collections, setCollections] = useState<CollectionWithCount[]>([]);
   const [categories, setCategories] = useState<CategoryWithCount[]>([]);
   const [tags, setTags] = useState<TagWithCount[]>([]);
+  const [smart, setSmart] = useState<SmartCollectionWithFilter[]>([]);
+
+  // Koleksiyon künyesi (kapak + açıklama) diyaloğu.
+  const [detailTarget, setDetailTarget] = useState<CollectionWithCount | null>(null);
+  const [detailDescription, setDetailDescription] = useState('');
+  const [detailCoverItemId, setDetailCoverItemId] = useState<string | null>(null);
+  const [detailCoverUrl, setDetailCoverUrl] = useState('');
+  const [detailCandidates, setDetailCandidates] = useState<
+    { id: string; thumbnail: string; title: string | null }[]
+  >([]);
+  const [detailBusy, setDetailBusy] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
 
   // Yeni ekleme girdileri
   const [newCollectionName, setNewCollectionName] = useState('');
@@ -332,14 +367,16 @@ export function CollectionsView({
   const loadData = async () => {
     try {
       setLoading(true);
-      const [cols, cats, tgs] = await Promise.all([
+      const [cols, cats, tgs, smarts] = await Promise.all([
         listCollectionsWithCounts(),
         listCategoriesWithCounts(),
         listTagsWithCounts(),
+        listSmartCollections(),
       ]);
       setCollections(cols);
       setCategories(cats);
       setTags(tgs);
+      setSmart(smarts);
     } finally {
       setLoading(false);
     }
@@ -389,6 +426,9 @@ export function CollectionsView({
       await updateCategory(editingItem.id, name);
     } else if (editingItem.kind === 'tag') {
       await updateTag(editingItem.id, name);
+    } else {
+      await updateSmartCollectionName(editingItem.id, name);
+      window.dispatchEvent(new CustomEvent('vault-items-updated'));
     }
 
     setEditingItem(null);
@@ -406,6 +446,9 @@ export function CollectionsView({
       await removeCategory(id);
     } else if (kind === 'tag') {
       await removeTag(id);
+    } else {
+      await removeSmartCollection(id);
+      window.dispatchEvent(new CustomEvent('vault-items-updated'));
     }
 
     setPendingDelete(null);
@@ -423,6 +466,67 @@ export function CollectionsView({
     setNotice(null);
     try {
       await moveCategory(id, parentId);
+      window.dispatchEvent(new CustomEvent('vault-items-updated'));
+      await loadData();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  /*
+   * Kapak + açıklama: kapak koleksiyondaki bir kaydın görselinden veya
+   * http(s) URL'den gelir. İkisi aynı anda yazılmaz; kayıt seçilince URL
+   * temizlenir, URL yazılınca kayıt seçimi düşer.
+   */
+  const openCollectionDetails = (col: CollectionWithCount): void => {
+    setDetailTarget(col);
+    setDetailDescription(col.description ?? '');
+    setDetailCoverItemId(col.cover_item_id);
+    setDetailCoverUrl(col.cover_url ?? '');
+    setDetailCandidates([]);
+    setDetailError(null);
+    void listItemsPage(48, 0, { collectionId: col.id, sort: 'new' })
+      .then(({ rows }) => {
+        setDetailCandidates(
+          rows
+            .filter((row): row is typeof row & { thumbnail: string } => Boolean(row.thumbnail))
+            .map((row) => ({ id: row.id, thumbnail: row.thumbnail, title: row.title })),
+        );
+      })
+      .catch(() => undefined);
+  };
+
+  const saveCollectionDetails = async (): Promise<void> => {
+    if (!detailTarget) return;
+    const url = detailCoverUrl.trim();
+    if (url && !/^https?:\/\//i.test(url)) {
+      setDetailError('Kapak adresi http(s):// ile başlamalı.');
+      return;
+    }
+    setDetailBusy(true);
+    setDetailError(null);
+    try {
+      await updateCollectionDetails(detailTarget.id, {
+        description: detailDescription.trim() || null,
+        cover_item_id: detailCoverItemId,
+        cover_url: detailCoverItemId ? null : url || null,
+      });
+      setDetailTarget(null);
+      window.dispatchEvent(new CustomEvent('vault-items-updated'));
+      await loadData();
+    } catch (e) {
+      setDetailError(describeError(e, 'Koleksiyon künyesi kaydedilemedi.'));
+    } finally {
+      setDetailBusy(false);
+    }
+  };
+
+  const handleMoveCollection = async (
+    id: string,
+    direction: 'up' | 'down',
+  ): Promise<void> => {
+    try {
+      await moveCollection(id, direction);
       window.dispatchEvent(new CustomEvent('vault-items-updated'));
       await loadData();
     } catch (e) {
@@ -526,6 +630,25 @@ export function CollectionsView({
               {tags.length}
             </Badge>
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('smart');
+              setSearchFilter('');
+            }}
+            className={`flex items-center gap-2 rounded-md px-3.5 py-1.5 text-sm font-medium transition ${
+              activeTab === 'smart'
+                ? 'bg-card text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <ListFilter className="size-4" />
+            Akıllı
+            <Badge variant="outline" className="ml-1 px-1.5 py-0 text-xs">
+              {smart.length}
+            </Badge>
+          </button>
         </div>
 
         {/* Canlı arama */}
@@ -586,8 +709,9 @@ export function CollectionsView({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredCollections.map((col) => {
+              {filteredCollections.map((col, index) => {
                 const isEditing = editingItem?.kind === 'collection' && editingItem.id === col.id;
+                const coverSrc = col.coverThumbnail ?? col.cover_url;
 
                 return (
                   <div
@@ -637,6 +761,35 @@ export function CollectionsView({
                               size="icon"
                               variant="ghost"
                               className="size-7 text-muted-foreground hover:text-foreground"
+                              onClick={() => handleMoveCollection(col.id, 'up')}
+                              disabled={Boolean(query) || index === 0}
+                              title="Yukarı taşı"
+                            >
+                              <ArrowUp className="size-3.5" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="size-7 text-muted-foreground hover:text-foreground"
+                              onClick={() => handleMoveCollection(col.id, 'down')}
+                              disabled={Boolean(query) || index === filteredCollections.length - 1}
+                              title="Aşağı taşı"
+                            >
+                              <ArrowDown className="size-3.5" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="size-7 text-muted-foreground hover:text-foreground"
+                              onClick={() => openCollectionDetails(col)}
+                              title="Kapak ve açıklama"
+                            >
+                              <ImageIcon className="size-3.5" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="size-7 text-muted-foreground hover:text-foreground"
                               onClick={() => setEditingItem({ kind: 'collection', id: col.id, name: col.name })}
                               title="Yeniden Adlandır"
                             >
@@ -655,26 +808,42 @@ export function CollectionsView({
                         )}
                       </div>
 
-                      {/* Mini Görsel Önizlemeler */}
-                      <div className="mt-3.5 flex h-14 items-center gap-1.5 overflow-hidden rounded-lg bg-muted/30 p-1.5">
-                        {col.previewThumbnails && col.previewThumbnails.length > 0 ? (
-                          col.previewThumbnails.map((thumb, idx) => (
-                            <img
-                              key={idx}
-                              src={thumb}
-                              alt=""
-                              className="h-full aspect-video rounded object-cover border border-border/40"
-                              onError={(e) => {
-                                (e.target as HTMLElement).style.display = 'none';
-                              }}
-                            />
-                          ))
-                        ) : (
-                          <p className="w-full text-center text-2xs text-muted-foreground/60 italic">
-                            Bu koleksiyonda henüz görsel kayıt yok
-                          </p>
-                        )}
-                      </div>
+                      {/* Kapak varsa büyük görsel; yoksa mevcut mini önizleme. */}
+                      {coverSrc ? (
+                        <img
+                          src={coverSrc}
+                          alt=""
+                          className="mt-3.5 h-28 w-full rounded-lg border border-border/40 object-cover"
+                          onError={(e) => {
+                            (e.target as HTMLElement).style.display = 'none';
+                          }}
+                        />
+                      ) : (
+                        <div className="mt-3.5 flex h-14 items-center gap-1.5 overflow-hidden rounded-lg bg-muted/30 p-1.5">
+                          {col.previewThumbnails && col.previewThumbnails.length > 0 ? (
+                            col.previewThumbnails.map((thumb, idx) => (
+                              <img
+                                key={idx}
+                                src={thumb}
+                                alt=""
+                                className="h-full aspect-video rounded object-cover border border-border/40"
+                                onError={(e) => {
+                                  (e.target as HTMLElement).style.display = 'none';
+                                }}
+                              />
+                            ))
+                          ) : (
+                            <p className="w-full text-center text-2xs text-muted-foreground/60 italic">
+                              Bu koleksiyonda henüz görsel kayıt yok
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {col.description && (
+                        <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">
+                          {col.description}
+                        </p>
+                      )}
                     </div>
 
                     {/* Aksiyon Butonu */}
@@ -1018,6 +1187,206 @@ export function CollectionsView({
           </div>
         </div>
       )}
+
+      {/* SEKME 4: AKILLI KOLEKSİYONLAR */}
+      {activeTab === 'smart' && (
+        <div className="flex flex-col gap-3">
+          {loading ? (
+            <p className="py-12 text-center text-sm text-muted-foreground">
+              Akıllı koleksiyonlar yükleniyor…
+            </p>
+          ) : smart.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-border p-12 text-center">
+              <ListFilter className="mx-auto mb-3 size-8 text-muted-foreground/60" />
+              <p className="text-sm font-medium">Henüz akıllı koleksiyon yok</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Arşivde filtre uygula, sonra filtre şeridindeki “Akıllı koleksiyon” ile adlandır.
+              </p>
+            </div>
+          ) : (
+            smart.map((item) => {
+              const isEditing = editingItem?.kind === 'smart' && editingItem.id === item.id;
+              return (
+                <div
+                  key={item.id}
+                  data-smart-row
+                  className="settings-card flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center"
+                >
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <ListFilter className="size-4" />
+                  </span>
+
+                  {isEditing ? (
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <Input
+                        value={editingItem.name}
+                        onChange={(e) => setEditingItem({ ...editingItem, name: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleSaveRename();
+                          if (e.key === 'Escape') setEditingItem(null);
+                        }}
+                        autoFocus
+                        className="h-7 text-sm"
+                      />
+                      <Button size="icon" variant="ghost" className="size-7" onClick={() => void handleSaveRename()}>
+                        <Check className="size-3.5 text-primary" />
+                      </Button>
+                      <Button size="icon" variant="ghost" className="size-7" onClick={() => setEditingItem(null)}>
+                        <X className="size-3.5" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="truncate text-sm font-semibold">{item.name}</p>
+                        {!item.filter && <Stamp state="error">Filtre okunamadı</Stamp>}
+                      </div>
+                      <p className="truncate text-2xs text-muted-foreground">
+                        {item.filter
+                          ? describeSmartFilter(item.filter, {
+                              collections,
+                              categories,
+                              tags,
+                              platformLabel: (slug) =>
+                                PLATFORM_META[slug as Platform]?.label ?? slug,
+                            })
+                          : 'Kayıt geçersiz; yalnız yeniden adlandırılabilir veya silinebilir.'}
+                      </p>
+                    </div>
+                  )}
+
+                  {!isEditing && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        disabled={!item.filter}
+                        onClick={() => onSelectSmart?.(item)}
+                      >
+                        Uygula
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="size-7 text-muted-foreground hover:text-foreground"
+                        onClick={() => setEditingItem({ kind: 'smart', id: item.id, name: item.name })}
+                        title="Yeniden Adlandır"
+                      >
+                        <Pencil className="size-3.5" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="size-7 text-muted-foreground hover:text-destructive"
+                        onClick={() => setPendingDelete({ kind: 'smart', id: item.id })}
+                        title="Sil"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* KOLEKSİYON KAPAĞI + AÇIKLAMASI */}
+      <Dialog
+        open={detailTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDetailTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Kapak ve açıklama</DialogTitle>
+            <DialogDescription>{detailTarget?.name}</DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="collection-description" className="text-xs font-medium">
+                Açıklama
+              </label>
+              <Textarea
+                id="collection-description"
+                value={detailDescription}
+                onChange={(e) => setDetailDescription(e.target.value)}
+                rows={3}
+                placeholder="Koleksiyonun ne için olduğunu bir iki cümleyle yaz…"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium">Kapak — koleksiyondaki bir görsel</span>
+              {detailCandidates.length === 0 ? (
+                <p className="text-2xs text-muted-foreground">
+                  Bu koleksiyonda kapak olabilecek görselli kayıt yok.
+                </p>
+              ) : (
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {detailCandidates.map((candidate) => (
+                    <button
+                      key={candidate.id}
+                      type="button"
+                      onClick={() => {
+                        setDetailCoverItemId(candidate.id);
+                        setDetailCoverUrl('');
+                      }}
+                      aria-pressed={detailCoverItemId === candidate.id}
+                      title={candidate.title ?? ''}
+                      className={`shrink-0 overflow-hidden rounded-md border transition-colors ${
+                        detailCoverItemId === candidate.id
+                          ? 'border-primary ring-1 ring-primary'
+                          : 'border-border hover:border-input'
+                      }`}
+                    >
+                      <img src={candidate.thumbnail} alt="" className="h-12 w-20 object-cover" />
+                    </button>
+                  ))}
+                </div>
+              )}
+              {detailCoverItemId && (
+                <button
+                  type="button"
+                  onClick={() => setDetailCoverItemId(null)}
+                  className="self-start text-2xs text-primary underline-offset-3 hover:underline"
+                >
+                  Seçili kapağı kaldır
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="collection-cover-url" className="text-xs font-medium">
+                veya görsel adresi
+              </label>
+              <Input
+                id="collection-cover-url"
+                value={detailCoverUrl}
+                onChange={(e) => {
+                  setDetailCoverUrl(e.target.value);
+                  if (e.target.value.trim()) setDetailCoverItemId(null);
+                }}
+                placeholder="https://…"
+              />
+              <p className="text-2xs text-muted-foreground">Yalnız http(s) görselleri.</p>
+            </div>
+
+            {detailError && <p className="text-xs text-destructive">{detailError}</p>}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDetailTarget(null)}>
+              Vazgeç
+            </Button>
+            <Button onClick={() => void saveCollectionDetails()} disabled={detailBusy}>
+              Kaydet
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* SİLME ONAY DİYALOĞU */}
       <ConfirmDialog
