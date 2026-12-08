@@ -27,7 +27,7 @@ import { generateEmbeddings, getAiStatus } from '@/lib/ai';
 import { describeError } from '@/lib/errors';
 import { PAGE_SIZES } from '@/lib/page-size';
 import { PLATFORM_META, type Platform } from '@/lib/platform';
-import { startDownload, useDownloadProgress, type DownloadKind, type DownloadQuality } from '@/lib/downloads';
+import { resumeDownload, startDownload, useDownloadProgress, type DownloadKind, type DownloadQuality } from '@/lib/downloads';
 
 interface ItemGridProps {
   query: string;
@@ -314,10 +314,10 @@ export function ItemGrid({
     });
   }, [pendingDelete, refreshAll, notice]);
 
-  const runDownload = useCallback(
-    async (item: Item, kind: DownloadKind, quality: DownloadQuality): Promise<void> => {
+  const runDownloadTask = useCallback(
+    async (item: Item, start: () => Promise<string | null>): Promise<void> => {
       setProgress((p) => ({ ...p, [item.id]: 0 }));
-      await startDownload(item.id, item.url, kind, quality);
+      await start();
       markedActive.current.delete(item.id);
       setProgress((p) => {
         const next = { ...p };
@@ -334,9 +334,25 @@ export function ItemGrid({
     [refreshAll],
   );
 
+  const runDownload = useCallback(
+    (item: Item, kind: DownloadKind, quality: DownloadQuality): void => {
+      void runDownloadTask(item, () => startDownload(item.id, item.url, kind, quality));
+    },
+    [runDownloadTask],
+  );
+
+  /** Duraklatılmış indirme: son bilinen format/ayarla kaldığı yerden sürer. */
+  const handleResumeDownload = useCallback(
+    (item: Item): void => {
+      markedActive.current.delete(item.id);
+      void runDownloadTask(item, () => resumeDownload(item.id, item.url));
+    },
+    [runDownloadTask],
+  );
+
   const handleAudioDownload = useCallback(
     (item: Item, quality: DownloadQuality): void => {
-      void runDownload(item, 'audio', quality);
+      runDownload(item, 'audio', quality);
     },
     [runDownload],
   );
@@ -563,6 +579,7 @@ export function ItemGrid({
                 onPickVideo={onPickVideo}
                 onConvert={onConvert}
                 onPlayMedia={onPlayMedia}
+                onResume={handleResumeDownload}
               />
             ))}
           </div>
@@ -590,6 +607,7 @@ export function ItemGrid({
                 onPickVideo={onPickVideo}
                 onConvert={onConvert}
                 onPlayMedia={onPlayMedia}
+                onResume={handleResumeDownload}
               />
             ))}
           </div>

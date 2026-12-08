@@ -60,6 +60,8 @@ export interface ItemViewProps {
   onPickVideo: (item: Item) => void;
   onConvert: (item: Item) => void;
   onPlayMedia?: (item: Item) => void;
+  /** Duraklatılmış indirmeyi kaldığı yerden sürdürür (`--continue`). */
+  onResume?: (item: Item) => void;
   /** Arama sorgusu: başlıktaki eşleşmeler işaretlenir. */
   highlight?: string;
 }
@@ -193,7 +195,11 @@ function DownloadControl({
   onPickVideo,
   onConvert,
   onPlayMedia,
-}: Pick<ItemViewProps, 'item' | 'progress' | 'meta' | 'onAudio' | 'onPickVideo' | 'onConvert' | 'onPlayMedia'>) {
+  onResume,
+}: Pick<
+  ItemViewProps,
+  'item' | 'progress' | 'meta' | 'onAudio' | 'onPickVideo' | 'onConvert' | 'onPlayMedia' | 'onResume'
+>) {
   const [quality, setQuality] = useState<DownloadQuality>(() => getDefaultQuality());
   const { open } = useOpenTarget();
   const installer = useComponentInstaller();
@@ -238,6 +244,31 @@ function DownloadControl({
               <TooltipContent>Dönüştür / kırp</TooltipContent>
             </Tooltip>
           </>
+        )}
+      </span>
+    );
+  }
+
+  if (status === 'paused') {
+    return (
+      <span className="flex items-center gap-1">
+        <Stamp state="paused" title="Duraklatıldı" />
+        {onResume && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => onResume(item)}
+                  aria-label="Devam"
+                />
+              }
+            >
+              <Play className="size-3.5 text-primary" />
+            </TooltipTrigger>
+            <TooltipContent>Devam</TooltipContent>
+          </Tooltip>
         )}
       </span>
     );
@@ -455,6 +486,7 @@ export const ItemRowView = memo(function ItemRowView({
   onPickVideo,
   onConvert,
   onPlayMedia,
+  onResume,
   highlight,
 }: ItemViewProps) {
   return (
@@ -517,6 +549,7 @@ export const ItemRowView = memo(function ItemRowView({
           onPickVideo={onPickVideo}
           onConvert={onConvert}
           onPlayMedia={onPlayMedia}
+          onResume={onResume}
         />
       </div>
       <div className="flex w-[148px] shrink-0 items-center justify-end gap-0.5 transition-opacity duration-150 lg:opacity-0 lg:group-focus-within:opacity-100 lg:group-hover:opacity-100">
@@ -545,6 +578,7 @@ export const ItemCardView = memo(function ItemCardView({
   onPickVideo,
   onConvert,
   onPlayMedia,
+  onResume,
   highlight,
 }: ItemViewProps) {
   return (
@@ -611,6 +645,7 @@ export const ItemCardView = memo(function ItemCardView({
             onPickVideo={onPickVideo}
             onConvert={onConvert}
             onPlayMedia={onPlayMedia}
+            onResume={onResume}
           />
           <div className="ml-auto flex shrink-0 items-center gap-0.5">
             <ActionButtons item={item} hasArticle={hasArticle} onFavorite={onFavorite} onDelete={onDelete} onOpen={onOpen} />

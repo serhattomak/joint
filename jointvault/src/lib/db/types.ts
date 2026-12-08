@@ -8,7 +8,7 @@ export interface Collection {
   updated_at: string;
 }
 
-export type DownloadStatus = 'none' | 'queued' | 'active' | 'done' | 'error';
+export type DownloadStatus = 'none' | 'queued' | 'active' | 'paused' | 'done' | 'error';
 
 export interface Item {
   id: string;

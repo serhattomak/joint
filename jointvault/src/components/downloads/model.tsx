@@ -67,6 +67,26 @@ export const TURBO_STATUS: Record<DownloadStatus, RowStatus> = {
   completed: 'done',
 };
 
+/**
+ * Arşiv medyasının (yt-dlp) indirme durumunu İndirme Yöneticisi'nin tek satır
+ * diline çevirir. `paused` P0-4 ile sözlüğe girdi; iki motor da aynı satır
+ * dilini kullanır — motor yalnız künyede yazılır.
+ */
+export function vaultStatus(item: Pick<Item, 'download_status'>): RowStatus {
+  switch (item.download_status) {
+    case 'active':
+      return 'active';
+    case 'queued':
+      return 'queued';
+    case 'paused':
+      return 'paused';
+    case 'error':
+      return 'error';
+    default:
+      return 'done';
+  }
+}
+
 const TIME_FORMAT = new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit' });
 const DATE_FORMAT = new Intl.DateTimeFormat('tr-TR', { day: '2-digit', month: '2-digit' });
 

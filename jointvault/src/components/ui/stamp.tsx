@@ -1,4 +1,4 @@
-import { ArrowDown, Check, Clock3, Copy, FileOutput, Minus, Star, X } from 'lucide-react';
+import { ArrowDown, Check, Clock3, Copy, FileOutput, Minus, Pause, Star, X } from 'lucide-react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
 
@@ -18,6 +18,7 @@ const stampVariants = cva(
         none: 'border-border text-muted-foreground',
         queued: 'border-border text-state-queued',
         active: 'border-state-active/40 bg-state-active/10 text-state-active',
+        paused: 'border-border text-muted-foreground',
         local: 'border-state-acquired/45 bg-state-acquired/10 text-state-acquired',
         error: 'border-state-error/45 bg-state-error/10 text-state-error',
         duplicate: 'border-dashed border-border text-muted-foreground',
@@ -37,6 +38,7 @@ const STAMP_MARK: Record<StampState, React.ComponentType<{ className?: string; s
   none: Minus,
   queued: Clock3,
   active: ArrowDown,
+  paused: Pause,
   local: Check,
   error: X,
   duplicate: Copy,
@@ -48,6 +50,7 @@ const STAMP_LABEL: Record<StampState, string> = {
   none: 'kayıtsız',
   queued: 'kuyrukta',
   active: 'iniyor',
+  paused: 'duraklatıldı',
   local: 'yerel',
   error: 'hata',
   duplicate: 'yinelenen',

@@ -59,6 +59,7 @@ import {
   TURBO_STATUS,
   baseName,
   isToday,
+  vaultStatus,
   type RowStatus,
   type SortKey,
   type Transfer,
@@ -647,14 +648,7 @@ export function DownloadsView({
     }
 
     for (const item of vaultItems) {
-      const status: RowStatus =
-        item.download_status === 'active'
-          ? 'active'
-          : item.download_status === 'queued'
-            ? 'queued'
-            : item.download_status === 'error'
-              ? 'error'
-              : 'done';
+      const status: RowStatus = vaultStatus(item);
       const category = detectCategoryFromFilename(item.local_path ?? item.title ?? item.url);
       out.push({
         kind: 'vault',

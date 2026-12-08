@@ -507,7 +507,7 @@ Genel duruş: **sakin kontrol, ölçülü hareket.**
   blok (dolgu değil). Yıkıcı eylem asla dolu kırmızı değildir.
 
 ### Stamps (imza bileşen)
-Durum sözlüğü: `kayıtsız` · `kuyrukta` · `iniyor` · `yerel` · `hata` · `yinelenen` · `favori` ·
+Durum sözlüğü: `kayıtsız` · `kuyrukta` · `iniyor` · `duraklatıldı` · `yerel` · `hata` · `yinelenen` · `favori` ·
 `dönüştürüldü`. Her damga mono 11px büyük harf, 4px radius, 20px yükseklik ve **lucide ikonu** taşır —
 glif veya emoji asla. Renk durumun kendisidir ama tek başına yetmez: ikon ve sözcük her zaman yanındadır.
 

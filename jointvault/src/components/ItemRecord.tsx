@@ -73,7 +73,7 @@ import {
 } from '@/lib/db/client';
 import { categoryPathOf } from '@/lib/category-depth';
 import type { Category, Collection, Item, ItemAnalysis, ItemArticle } from '@/lib/db/types';
-import { QUALITY_OPTIONS, getDefaultQuality, useDownloadProgress, type DownloadQuality } from '@/lib/downloads';
+import { QUALITY_OPTIONS, getDefaultQuality, resumeDownload, useDownloadProgress, type DownloadQuality } from '@/lib/downloads';
 import { openExternal } from '@/lib/external';
 import { PLATFORM_META, type Platform } from '@/lib/platform';
 import { scrapeAndStoreArticle } from '@/lib/scraper';
@@ -268,6 +268,14 @@ export function ItemRecord({
     setDownloadProgress(0);
     setDownloadError(null);
     onPickVideo(item);
+  };
+
+  /** Duraklatılmış indirme: son bilinen format/ayarla kaldığı yerden sürer. */
+  const resumePausedDownload = (): void => {
+    setDownloadStatus('queued');
+    setDownloadProgress(0);
+    setDownloadError(null);
+    void resumeDownload(item.id, item.url).then(() => onChanged());
   };
 
   const handleScrape = async () => {
@@ -1028,9 +1036,11 @@ export function ItemRecord({
                                 ? 'error'
                                 : downloadStatus === 'active'
                                   ? 'active'
-                                  : downloadStatus === 'queued'
-                                    ? 'queued'
-                                    : 'none'
+                                  : downloadStatus === 'paused'
+                                    ? 'paused'
+                                    : downloadStatus === 'queued'
+                                      ? 'queued'
+                                      : 'none'
                           }
                         />
                       </div>
@@ -1122,6 +1132,21 @@ export function ItemRecord({
                               </Button>
                             )}
                           </div>
+                        </div>
+                      ) : downloadStatus === 'paused' ? (
+                        <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
+                          <span className="text-xs font-medium text-foreground">Duraklatıldı</span>
+                          <p className="text-3xs leading-relaxed text-muted-foreground">
+                            Dosya diskte korunuyor; devam ettiğinde kaldığı yerden sürer.
+                          </p>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={resumePausedDownload}
+                            className="gap-1.5 text-xs"
+                          >
+                            <Play className="size-3.5" /> Devam
+                          </Button>
                         </div>
                       ) : (
                         <div className="flex flex-col gap-2.5">

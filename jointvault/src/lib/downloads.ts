@@ -62,17 +62,49 @@ export function notifyDownloadsChanged(): void {
 // maps the reject string into error state; never throws.
 // Rust komutu tek `payload` nesnesi alır (sürüm kaymalarına dayanıklı);
 // iki anahtar stili de kabul edilir.
+export interface DownloadOptions {
+  subfolder?: string;
+  cookiesFromBrowser?: string;
+}
+
+/**
+ * Son indirme tarifi (item başına, oturum belleği). Duraklat/devam aynı komutu
+ * yeniden kurar: farklı bir format seçilirse `--continue` başka dosyayı sürer,
+ * yani devam gerçekten kaldığı yerden olmaz. Uygulama yeniden başlarsa tarif
+ * yoktur ve video/720 varsayılanına düşülür (paused işler zaten kendiliğinden
+ * başlamaz).
+ */
+const lastSpec = new Map<string, { url: string; kind: DownloadKind; quality: DownloadQuality; formatId?: string; options?: DownloadOptions }>();
+
+/**
+ * Duraklatma isteği süren `startDownload` çağrısına işaret eder: süreç
+ * öldürülünce komut hata döner; yakalayıcı bunu `error` değil `paused` yazar.
+ */
+const pausingItems = new Set<string>();
+
+export function markMediaPausing(itemId: string): void {
+  pausingItems.add(itemId);
+}
+
+export function clearMediaPausing(itemId: string): void {
+  pausingItems.delete(itemId);
+}
+
+/** yt-dlp sürecini öldürür (`.part` korunur). Süreç yoksa `false`. */
+export async function cancelMediaDownload(itemId: string): Promise<boolean> {
+  return invoke<boolean>('cancel_media_download', { itemId });
+}
+
 export async function startDownload(
   itemId: string,
   url: string,
   kind: DownloadKind,
   quality: DownloadQuality = '720',
   formatId?: string,
-  options?: {
-    subfolder?: string;
-    cookiesFromBrowser?: string;
-  },
+  options?: DownloadOptions,
 ): Promise<string | null> {
+  pausingItems.delete(itemId);
+  lastSpec.set(itemId, { url, kind, quality, formatId, options });
   await setDownloadState(itemId, { status: 'queued', error: null });
   notifyDownloadsChanged();
   try {
@@ -91,6 +123,13 @@ export async function startDownload(
     await setDownloadState(itemId, { status: 'done', local_path: localPath, error: null });
     return localPath;
   } catch (e) {
+    if (pausingItems.has(itemId)) {
+      // Duraklatma süreç öldürdüğü için komut hata döner; durum hata değil
+      // duraklatıldı'dır. `.part` yerinde kalır, devam `--continue` sürer.
+      pausingItems.delete(itemId);
+      await setDownloadState(itemId, { status: 'paused', error: null });
+      return null;
+    }
     // Ham mesaj (varsa `BILESEN_EKSIK:<id>` işaretiyle) DB'ye AYNEN yazılır:
     // böylece id korunur ve gösterim sınırında soyulup kurulum akışına bağlanabilir
     // (bkz. StoredDownloadError).
@@ -100,6 +139,12 @@ export async function startDownload(
   } finally {
     notifyDownloadsChanged();
   }
+}
+
+/** Duraklatılmış indirmeyi son tarifle sürdürür; tarif yoksa video/720. */
+export function resumeDownload(itemId: string, url: string): Promise<string | null> {
+  const spec = lastSpec.get(itemId);
+  return startDownload(itemId, url, spec?.kind ?? 'video', spec?.quality ?? '720', spec?.formatId, spec?.options);
 }
 
 export interface RemoteFormat {
