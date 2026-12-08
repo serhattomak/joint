@@ -13,6 +13,27 @@ use tauri_plugin_shell::ShellExt;
  */
 static MEDIA_CHILDREN: Mutex<Option<HashMap<String, CommandChild>>> = Mutex::new(None);
 
+/// Süreç henüz açılmamış ama `download_media` çağrısı kuyrukta bekleyen işler.
+/// Kuyruk kilidi sıralıdır; duraklatma yalnız çalışan çocuğu öldürürse,
+/// bekleyen iş kilit açılınca indirmeye başlardı.
+static MEDIA_PENDING: Mutex<Option<HashMap<String, ()>>> = Mutex::new(None);
+
+/// Kuyrukta beklerken duraklatılan işler: kilit alınınca tüketilir ve indirme
+/// hiç başlamaz. Bayrak tek kullanımlıktır; yeni (Devam) çağrısı temiz başlar.
+static MEDIA_CANCELLED: Mutex<Option<HashMap<String, ()>>> = Mutex::new(None);
+
+/// Duraklatılan kuyruk çağrısının TS tarafına döndürdüğü işaret. `startDownload`
+/// bunu `error` değil `paused` olarak yorumlar.
+pub(crate) const PAUSED_MARKER: &str = "IPTAL:duraklatildi";
+
+/// Anahtarı registry'ye yazar; yoksa haritayı kurar.
+fn insert_key<T>(map: &Mutex<Option<HashMap<String, T>>>, key: &str, value: T) {
+    map.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(key.to_string(), value);
+}
+
 /// Anahtarı registry'den tek atomik adımda alır. Jenerik: testte gerçek
 /// `CommandChild` üretmeden aynı semantik çivilenir.
 fn remove_key<T>(map: &Mutex<Option<HashMap<String, T>>>, key: &str) -> Option<T> {
@@ -22,17 +43,35 @@ fn remove_key<T>(map: &Mutex<Option<HashMap<String, T>>>, key: &str) -> Option<T
         .and_then(|m| m.remove(key))
 }
 
-/// Duraklat: süren işin yt-dlp sürecini öldürür. Dönen `true` süreç gerçekten
-/// durduruldu demektir; `false` iş zaten bitmiş/başlamamış olabilir — o zaman
-/// çağıran durumu `paused` yazmamalıdır (biten işin `done` durumu ezilmesin).
+/// Kuyruk kaydını her çıkış yolunda temizleyen RAII bekçisi. Erken `?`
+/// dönüşleri (eksik ffmpeg, geçersiz URL) kaydı sızdırmasın.
+struct PendingKey(String);
+
+impl Drop for PendingKey {
+    fn drop(&mut self) {
+        let _ = remove_key(&MEDIA_PENDING, &self.0);
+    }
+}
+
+/// Duraklat: süren işin yt-dlp sürecini öldürür. Dönen `true` işin gerçekten
+/// durdurulduğunu söyler; `false` iş zaten bitmiş olabilir — o zaman çağıran
+/// durumu `paused` yazmamalıdır (biten işin `done` durumu ezilmesin).
+///
+/// Kuyrukta bekleyen (henüz süreç açmamış) çağrı da `true` döner: çağrı
+/// iptal bayrağıyla kilit alınca indirmeye hiç başlamaz.
 #[tauri::command]
 pub fn cancel_media_download(item_id: String) -> Result<bool, String> {
-    match remove_key(&MEDIA_CHILDREN, &item_id) {
+    if let Some(child) = remove_key(&MEDIA_CHILDREN, &item_id) {
         // Süreç arada kendiliğinden bitmişse kill hata verir: durum yalan
         // söylenmez, çağıran `false` ile kendi akışına döner.
-        Some(child) => Ok(child.kill().is_ok()),
-        None => Ok(false),
+        let _ = remove_key(&MEDIA_PENDING, &item_id);
+        return Ok(child.kill().is_ok());
     }
+    if remove_key(&MEDIA_PENDING, &item_id).is_some() {
+        insert_key(&MEDIA_CANCELLED, &item_id, ());
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 // Sequential queue: one active download. A second call blocks on `lock()`
@@ -206,7 +245,15 @@ pub async fn download_media(app: AppHandle, payload: serde_json::Value) -> Resul
         target_dir.to_string_lossy().replace('\\', "/")
     );
 
+    // Kuyruğa giriş: süreç henüz yok. Duraklat bu pencereyi de kapsar.
+    insert_key(&MEDIA_PENDING, &item_id, ());
+    let _pending = PendingKey(item_id.clone());
     let _guard = QUEUE.lock().await;
+    // Kuyrukta beklerken duraklatıldıysa süreç hiç açılmaz. Bayrak tek
+    // kullanımlıktır: tüketilince Devam çağrısı temiz başlar.
+    if remove_key(&MEDIA_CANCELLED, &item_id).is_some() {
+        return Err(PAUSED_MARKER.to_string());
+    }
     emit_progress(&app, &item_id, 0.0, None, None);
 
     let mut args: Vec<String> = vec![
@@ -532,7 +579,7 @@ pub async fn list_formats(app: AppHandle, payload: serde_json::Value) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::remove_key;
+    use super::{insert_key, remove_key};
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -560,5 +607,14 @@ mod tests {
     fn remove_key_on_empty_registry_is_none() {
         let map: Mutex<Option<HashMap<String, u8>>> = Mutex::new(None);
         assert_eq!(remove_key(&map, "x"), None);
+    }
+
+    #[test]
+    fn pending_key_is_single_use() {
+        let map: Mutex<Option<HashMap<String, u8>>> = Mutex::new(None);
+        assert_eq!(remove_key(&map, "i1"), None, "boş registry None döner");
+        insert_key(&map, "i1", 1);
+        assert_eq!(remove_key(&map, "i1"), Some(1));
+        assert_eq!(remove_key(&map, "i1"), None, "bayrak tek kullanımlık");
     }
 }

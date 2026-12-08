@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { setDownloadState, type DownloadCategory } from '@/lib/db/client';
+import { setDownloadState, listDownloadedItems, listOpenDownloadJobs, updateDownloadJob, type DownloadCategory, type DownloadJob } from '@/lib/db/client';
+import type { Item } from '@/lib/db/types';
+import { pauseTurboDownload } from './turbo_download';
 import { requestNotificationPermission } from './notifications';
 
 export type DownloadKind = 'video' | 'audio';
@@ -96,6 +98,77 @@ export async function cancelMediaDownload(itemId: string): Promise<boolean> {
   return invoke<boolean>('cancel_media_download', { itemId });
 }
 
+/**
+ * Rust, kuyrukta beklerken duraklatılan iş için bu işareti döndürür. Böyle bir
+ * hata `error` değil `paused` yazılır (P0-4 sözlüğü).
+ */
+export function isPausedError(error: unknown): boolean {
+  return typeof error === 'string' && error.includes('IPTAL:');
+}
+
+/** Toplu duraklatmanın hedef seçimi: iki motorda yalnız aktif/kuyruk işler. */
+export function pauseTargets(
+  jobs: Pick<DownloadJob, 'id' | 'status'>[],
+  items: Pick<Item, 'id' | 'download_status'>[],
+): { turbo: Pick<DownloadJob, 'id' | 'status'>[]; vault: Pick<Item, 'id' | 'download_status'>[] } {
+  return {
+    turbo: jobs.filter((job) => job.status === 'active' || job.status === 'queued'),
+    vault: items.filter(
+      (item) => item.download_status === 'active' || item.download_status === 'queued',
+    ),
+  };
+}
+
+export interface PauseAllResult {
+  turbo: number;
+  vault: number;
+  failed: number;
+}
+
+/**
+ * Tepsi "İndirmeleri Duraklat": aktif ve kuyruktaki tüm işleri P0-4'ün
+ * `paused` hattıyla durdurur. Turbo aktifleri motorda duraklatılır; yt-dlp
+ * aktifleri süreç iptaliyle, kuyruktakiler tek kullanımlık iptal bayrağıyla
+ * (bkz. `download.rs`) durur.
+ */
+export async function pauseAllActiveDownloads(): Promise<PauseAllResult> {
+  const [jobs, items] = await Promise.all([listOpenDownloadJobs(), listDownloadedItems()]);
+  const targets = pauseTargets(jobs, items);
+  let turbo = 0;
+  let vault = 0;
+  let failed = 0;
+
+  for (const job of targets.turbo) {
+    try {
+      if (job.status === 'active') await pauseTurboDownload(job.id);
+      await updateDownloadJob(job.id, { status: 'paused', speed_bps: 0, eta_secs: 0 });
+      turbo += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+
+  for (const item of targets.vault) {
+    try {
+      // Kuyruktaki yt-dlp çağrısı da iptal bayrağını almalı; yalnız süreç
+      // öldürmek, kilidi bekleyen işi durdurmaz.
+      markMediaPausing(item.id);
+      const stopped = await cancelMediaDownload(item.id);
+      // Çalışan iş arada bittiyse `done` durumunu `paused` ile ezme.
+      if (item.download_status === 'active' && !stopped) continue;
+      await setDownloadState(item.id, { status: 'paused', error: null });
+      vault += 1;
+    } catch {
+      failed += 1;
+    } finally {
+      clearMediaPausing(item.id);
+    }
+  }
+
+  if (turbo + vault > 0) notifyDownloadsChanged();
+  return { turbo, vault, failed };
+}
+
 export async function startDownload(
   itemId: string,
   url: string,
@@ -127,7 +200,7 @@ export async function startDownload(
     await setDownloadState(itemId, { status: 'done', local_path: localPath, error: null });
     return localPath;
   } catch (e) {
-    if (pausingItems.has(itemId)) {
+    if (pausingItems.has(itemId) || isPausedError(e)) {
       // Duraklatma süreç öldürdüğü için komut hata döner; durum hata değil
       // duraklatıldı'dır. `.part` yerinde kalır, devam `--continue` sürer.
       pausingItems.delete(itemId);

@@ -4,17 +4,13 @@ import { Button } from '@/components/ui/button';
 import { useNotice } from '@/components/ui/notice';
 import { readClipboardText } from '@/lib/clipboard';
 import { isWatchEnabled } from '@/lib/clipboard-watch';
-import { createItem, listItemUrls } from '@/lib/db/client';
-import { detectPlatform } from '@/lib/platform';
+import { clipboardCandidate, isDirectDownloadUrl, saveClipboardUrl } from '@/lib/clipboard-save';
+import { listItemUrls } from '@/lib/db/client';
 import { isKnownUrl } from '@/lib/urls';
+import { describeError } from '@/lib/errors';
 
 function canonicalKey(u: string): string {
   return u.trim().toLowerCase();
-}
-
-function isDirectDownloadUrl(url: string): boolean {
-  const clean = url.split('?')[0].toLowerCase();
-  return /\.(zip|rar|7z|tar|gz|bz2|xz|iso|dmg|exe|msi|apk|pdf|mp4|mkv|avi|mov|mp3|flac|wav)$/i.test(clean);
 }
 
 // App açıkken (gizli pencerede bile JS çalışır) panoyu yoklar:
@@ -51,9 +47,7 @@ export function ClipboardWatcher({
         if (!text || text === lastRef.current) return;
         lastRef.current = text;
         if (!/^https?:\/\//i.test(text)) return;
-        const isPlatform = detectPlatform(text) !== 'other';
-        const isFile = isDirectDownloadUrl(text);
-        if (!isPlatform && !isFile) return;
+        if (!clipboardCandidate(text)) return;
 
         if (dismissedRef.current.has(canonicalKey(text))) return;
         try {
@@ -73,10 +67,13 @@ export function ClipboardWatcher({
   const save = async (): Promise<void> => {
     setSaving(true);
     try {
-      await createItem({ url: candidate, platform: detectPlatform(candidate), title: null });
+      // Tek hat: tepsideki "Panodan Kaydet" ile aynı kayıt yolu.
+      await saveClipboardUrl(candidate);
       dismissedRef.current.add(canonicalKey(candidate));
       setCandidate(null);
       onDone();
+    } catch (e) {
+      notice.push({ text: describeError(e, 'Panodan kaydedilemedi.'), tone: 'error' });
     } finally {
       setSaving(false);
     }

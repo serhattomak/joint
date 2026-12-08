@@ -1,15 +1,46 @@
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, WindowEvent,
+    Emitter, Manager, WindowEvent,
 };
+
+#[derive(Debug, PartialEq, Eq)]
+enum TrayAction {
+    Show,
+    SaveClipboard,
+    PauseDownloads,
+    Quit,
+}
+
+fn menu_action(id: &str) -> Option<TrayAction> {
+    match id {
+        "show" => Some(TrayAction::Show),
+        "clipboard-save" => Some(TrayAction::SaveClipboard),
+        "pause-downloads" => Some(TrayAction::PauseDownloads),
+        "quit" => Some(TrayAction::Quit),
+        _ => None,
+    }
+}
 
 // ponytail: sistem tepsisi + kapatınca gizle — arka plan servisi bu ikisi.
 // Çıkış sadece tray menüsünden (çift çalışmayı önler, single-instance yok).
 pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "JointVault'u Göster", true, None::<&str>)?;
+    let save = MenuItem::with_id(app, "clipboard-save", "Panodan Kaydet", true, None::<&str>)?;
+    let pause = MenuItem::with_id(
+        app,
+        "pause-downloads",
+        "İndirmeleri Duraklat",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let first_separator = PredefinedMenuItem::separator(app)?;
+    let second_separator = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(
+        app,
+        &[&show, &first_separator, &save, &pause, &second_separator, &quit],
+    )?;
     let icon = app
         .default_window_icon()
         .cloned()
@@ -18,10 +49,18 @@ pub fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         .icon(icon)
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "show" => show_main(app),
-            "quit" => app.exit(0),
-            _ => {}
+        .on_menu_event(|app, event| match menu_action(event.id.as_ref()) {
+            Some(TrayAction::Show) => show_main(app),
+            // Hızlı eylemler yeni bir hat değildir: ön yüz mevcut pano/kaydetme
+            // ve paused hattını dinler (bkz. TrayActions).
+            Some(TrayAction::SaveClipboard) => {
+                let _ = app.emit("jv-tray-clipboard-save", ());
+            }
+            Some(TrayAction::PauseDownloads) => {
+                let _ = app.emit("jv-tray-pause-downloads", ());
+            }
+            Some(TrayAction::Quit) => app.exit(0),
+            None => {}
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -99,7 +138,16 @@ pub fn on_window_close(app: &tauri::AppHandle, window: &tauri::Window, event: &W
 
 #[cfg(test)]
 mod tests {
-    use super::should_hide_on_close;
+    use super::{menu_action, should_hide_on_close, TrayAction};
+
+    #[test]
+    fn maps_menu_ids_to_actions() {
+        assert_eq!(menu_action("show"), Some(TrayAction::Show));
+        assert_eq!(menu_action("clipboard-save"), Some(TrayAction::SaveClipboard));
+        assert_eq!(menu_action("pause-downloads"), Some(TrayAction::PauseDownloads));
+        assert_eq!(menu_action("quit"), Some(TrayAction::Quit));
+        assert_eq!(menu_action("bilinmeyen"), None);
+    }
 
     #[test]
     fn phone_access_keeps_app_in_tray_even_when_close_is_quit() {

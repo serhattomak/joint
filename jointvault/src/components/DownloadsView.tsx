@@ -265,7 +265,10 @@ export function DownloadsView({
 
   // Başladı/bitti bildirimi: liste ve damgalar tazelenir (yer tutucu göstermeden).
   useEffect(() => {
-    const onChanged = (): void => void reloadVaultItems(true);
+    const onChanged = (): void => {
+      void reloadVaultItems(true);
+      void reloadJobs();
+    };
     window.addEventListener(DOWNLOADS_CHANGED_EVENT, onChanged);
     return () => window.removeEventListener(DOWNLOADS_CHANGED_EVENT, onChanged);
   }, []);

@@ -4,6 +4,7 @@ import { AddItemDialog } from '@/components/AddItemDialog';
 import { BulkImportDialog } from '@/components/BulkImportDialog';
 import { Toolbar } from '@/components/Toolbar';
 import { ClipboardWatcher } from '@/components/ClipboardWatcher';
+import { TrayActions } from '@/components/TrayActions';
 import { DownloadCaptureBridge } from '@/components/DownloadCaptureBridge';
 import { DownloadStrip } from '@/components/DownloadStrip';
 import { CommandPalette, type PaletteCommand } from '@/components/CommandPalette';
@@ -815,6 +816,8 @@ function App() {
               setQuickDlOpen(true);
             }}
           />
+          {/* Tepsi hızlı eylemleri: panodan kaydet + indirmeleri duraklat. */}
+          <TrayActions onSaved={refresh} />
           {/* Tarayıcı eklentisinin devrettiği indirmeler: diyalog yok, doğrudan kuyruk. */}
           <DownloadCaptureBridge onStarted={refresh} />
           <CommandPalette
