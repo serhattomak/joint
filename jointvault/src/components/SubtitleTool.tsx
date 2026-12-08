@@ -485,10 +485,19 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
       description="Altyazı göm, çıkar veya otomatik üret."
       width="5xl"
       actions={
-        onClose ? (
-          <Button variant="outline" size="sm" onClick={onClose}>
-            <ArrowLeft /> Araçlar&apos;a dön
-          </Button>
+        onClose || busy ? (
+          <div className="flex items-center gap-2">
+            {busy && (
+              <Button variant="outline" size="sm" onClick={cancel}>
+                İptal
+              </Button>
+            )}
+            {onClose && (
+              <Button variant="outline" size="sm" onClick={onClose}>
+                <ArrowLeft /> Araçlar&apos;a dön
+              </Button>
+            )}
+          </div>
         ) : undefined
       }
     >
@@ -576,11 +585,6 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
                       {busy === 'embed'
                         ? `${phase || 'gömülüyor'} · %${percent}`
                         : 'Altyazıyı videoya göm'}
-                    </Button>
-                  )}
-                  {busy && (
-                    <Button variant="outline" size="sm" onClick={cancel}>
-                      İptal
                     </Button>
                   )}
                   {error && (
@@ -676,11 +680,6 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
                       ? `${phase || 'çıkarılıyor'} · %${percent}`
                       : 'Altyazıyı çıkar (ilk akış)'}
                   </Button>
-                  {busy && (
-                    <Button variant="outline" size="sm" onClick={cancel}>
-                      İptal
-                    </Button>
-                  )}
                   {error && (
                     <Button
                       variant="outline"
