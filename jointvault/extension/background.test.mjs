@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OUTBOX_KEY } from './outbox.js';
 
@@ -37,6 +38,7 @@ function fakeChrome(store) {
     /** Menü kurulumları: her `removeAll` yeni bir nesil açar. */
     menus: [],
     badges: [],
+    titles: [],
     injected: 0,
   };
   let activeTab = null;
@@ -79,6 +81,12 @@ function fakeChrome(store) {
         onInstalled: { addListener: () => {} },
         onMessage: { addListener: (fn) => messageListeners.push(fn) },
       },
+      permissions: {
+        contains: async () => true,
+        request: async () => true,
+        onAdded: { addListener: () => {} },
+        onRemoved: { addListener: () => {} },
+      },
       downloads: {
         onCreated: { addListener: (fn) => downloadListeners.push(fn) },
         cancel: async (id) => {
@@ -120,6 +128,9 @@ function fakeChrome(store) {
           calls.badges.push(arg);
         },
         setBadgeBackgroundColor: async () => {},
+        setTitle: async (arg) => {
+          calls.titles.push(arg);
+        },
       },
       scripting: {
         executeScript: async () => {
@@ -144,7 +155,8 @@ async function loadWorker(store, fetchImpl) {
   // `navigator` Node'da salt-okunur bir getter'dır; `vi.stubGlobal` ile kurulur.
   vi.stubGlobal('navigator', { userAgent: 'TestAgent/1' });
   const mod = await import('./background.js');
-  // Modül açılışta menüleri kurar; testin ölçtüğü nesil ondan SONRA gelmeli.
+  // Modül açılışta menüleri ve rozeti kurar; testin ölçtüğü nesil ondan SONRA gelmeli.
+  await settle();
   await settle();
   return { chromeStub, mod };
 }
@@ -158,6 +170,73 @@ const headers = (...pairs) => pairs.map(([name, value]) => ({ name, value }));
 
 /** En son kurulan menü öğeleri. */
 const lastMenus = (chromeStub) => chromeStub.calls.menus.at(-1) ?? [];
+
+describe('manifest izin sözleşmesi', () => {
+  it('zorunlu izinler minimal, geniş host opsiyonel', () => {
+    const manifest = JSON.parse(
+      readFileSync(new URL('./manifest.json', import.meta.url), 'utf8'),
+    );
+    expect(manifest.permissions).toEqual(['activeTab', 'scripting', 'storage', 'alarms']);
+    expect(manifest.optional_permissions).toEqual([
+      'contextMenus',
+      'cookies',
+      'downloads',
+      'webRequest',
+    ]);
+    expect(manifest.host_permissions).toEqual(['http://127.0.0.1:48120/*']);
+    expect(manifest.optional_host_permissions).toEqual(['*://*/*']);
+    expect(manifest.host_permissions).not.toContain('*://*/*');
+  });
+});
+
+describe('background.js bekleyen kuyruk rozeti', () => {
+  const realFetch = globalThis.fetch;
+  beforeEach(() => vi.resetModules());
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    delete globalThis.chrome;
+    vi.unstubAllGlobals();
+  });
+
+  it('açılışta bekleyen sayısını yazar, 0\'da temizler', async () => {
+    const store = queueOf(['https://x.com/i/status/1', 'https://x.com/i/status/2']);
+    const { chromeStub } = await loadWorker(store, async () => RAW);
+
+    expect(chromeStub.calls.badges.at(-1)).toEqual({ text: '2' });
+    expect(chromeStub.calls.titles.at(-1)).toEqual({ title: '2 kayıt aktarım bekliyor' });
+
+    delete store[OUTBOX_KEY];
+    chromeStub.storageChangedListeners[0](
+      { [OUTBOX_KEY]: { oldValue: { items: [] }, newValue: undefined } },
+      'local',
+    );
+    await vi.waitFor(() => {
+      expect(chromeStub.calls.badges.at(-1)).toEqual({ text: '' });
+    });
+    expect(chromeStub.calls.titles.at(-1)).toEqual({ title: 'JointVault Collector' });
+  });
+
+  it('sekme kaynak rozeti bekleyen sayıyı başlıkta birlikte söyler', async () => {
+    const store = {
+      ...queueOf(['https://x.com/i/status/1']),
+      sniff: { enabled: true },
+    };
+    const { chromeStub } = await loadWorker(store, async () => RAW);
+    chromeStub.webRequestListeners[0]({
+      tabId: 5,
+      url: 'https://example.com/klip.mp4',
+      responseHeaders: headers(['content-type', 'video/mp4'], ['content-length', '8388608']),
+    });
+
+    await vi.waitFor(() => {
+      expect(chromeStub.calls.badges.at(-1)).toEqual({ tabId: 5, text: '1' });
+      expect(chromeStub.calls.titles.at(-1)).toEqual({
+        tabId: 5,
+        title: '1 kaynak · 1 bekleyen aktarım',
+      });
+    });
+  });
+});
 
 describe('background.js aktarım sözleşmesi', () => {
   const realFetch = globalThis.fetch;
@@ -234,7 +313,7 @@ describe('background.js indirme devralma sözleşmesi', () => {
   };
 
   it('uygulama kabul ederse tarayıcı indirmesi iptal edilir ve başlıklar gider', async () => {
-    const store = { token: 't' };
+    const store = { token: 't', capture: { enabled: true } };
     const calls = [];
     const { chromeStub } = await loadWorker(store, async (url, init) => {
       calls.push({ url, init });
@@ -257,7 +336,7 @@ describe('background.js indirme devralma sözleşmesi', () => {
   });
 
   it('uygulama kapalıysa indirmeye DOKUNULMAZ (dosya kaybı yok)', async () => {
-    const store = { token: 't' };
+    const store = { token: 't', capture: { enabled: true } };
     const { chromeStub } = await loadWorker(store, async () => {
       throw new Error('ECONNREFUSED');
     });
@@ -269,7 +348,7 @@ describe('background.js indirme devralma sözleşmesi', () => {
   });
 
   it('yetki reddedilirse (401) indirmeye dokunulmaz', async () => {
-    const store = { token: 'yanlış' };
+    const store = { token: 'yanlış', capture: { enabled: true } };
     const { chromeStub } = await loadWorker(store, async () => ({ ok: false, status: 401 }));
 
     await chromeStub.downloadListeners[0](ZIP);
@@ -278,7 +357,7 @@ describe('background.js indirme devralma sözleşmesi', () => {
   });
 
   it('listede olmayan uzantı hiç sorulmaz', async () => {
-    const store = { token: 't' };
+    const store = { token: 't', capture: { enabled: true } };
     let called = 0;
     const { chromeStub } = await loadWorker(store, async () => {
       called += 1;
@@ -318,7 +397,10 @@ describe('background.js sağ tık menüsü sözleşmesi', () => {
   const PLAIN_TAB = { id: 4, url: 'https://example.com/sayfa', title: 'Sayfa' };
 
   it('dört koşulsuz öğe her zaman kurulur', async () => {
-    const { chromeStub, mod } = await loadWorker({ token: 't' }, async () => RAW);
+    const { chromeStub, mod } = await loadWorker(
+      { token: 't', menus: { enabled: true } },
+      async () => RAW,
+    );
 
     await mod.rebuildMenus(PLAIN_TAB);
 
@@ -331,7 +413,10 @@ describe('background.js sağ tık menüsü sözleşmesi', () => {
   });
 
   it('sayfa içeriği öğeleri YALNIZ desteklenen sitede görünür', async () => {
-    const { chromeStub, mod } = await loadWorker({ token: 't' }, async () => RAW);
+    const { chromeStub, mod } = await loadWorker(
+      { token: 't', menus: { enabled: true } },
+      async () => RAW,
+    );
 
     await mod.rebuildMenus(PLATFORM_TAB);
     expect(lastMenus(chromeStub)).toContain('jv-page-ask');
@@ -352,7 +437,7 @@ describe('background.js sağ tık menüsü sözleşmesi', () => {
   });
 
   it('kapatılan öğe hiç kurulmaz', async () => {
-    const store = { token: 't', menus: { image: false, selection: false } };
+    const store = { token: 't', menus: { enabled: true, image: false, selection: false } };
     const { chromeStub, mod } = await loadWorker(store, async () => RAW);
 
     await mod.rebuildMenus(PLATFORM_TAB);
@@ -366,6 +451,7 @@ describe('background.js sağ tık menüsü sözleşmesi', () => {
   it('"tüm kaynakları devral" yalnız kaynak bulunan sayfada kurulur', async () => {
     const store = {
       token: 't',
+      menus: { enabled: true },
       'res:4': [{ url: 'https://example.com/a.mp4', kind: 'video', size: 8388608 }],
     };
     const { chromeStub, mod } = await loadWorker(store, async () => RAW);
@@ -466,7 +552,7 @@ describe('background.js kaynak koklama sözleşmesi', () => {
 
   /** Saf süzgeç: hangi yanıt kaynak sayılır. */
   async function sniff(url, ...pairs) {
-    const { mod } = await loadWorker({ token: 't' }, async () => RAW);
+    const { mod } = await loadWorker({ token: 't', sniff: { enabled: true } }, async () => RAW);
     return mod.sniffedResource({ url, responseHeaders: headers(...pairs) });
   }
 
@@ -524,7 +610,7 @@ describe('background.js kaynak koklama sözleşmesi', () => {
   });
 
   it('yakalanınca listeye ekler, rozeti tazeler ve paneli enjekte eder', async () => {
-    const store = { token: 't' };
+    const store = { token: 't', sniff: { enabled: true } };
     const { chromeStub } = await loadWorker(store, async () => RAW);
 
     chromeStub.webRequestListeners[0]({
@@ -542,7 +628,7 @@ describe('background.js kaynak koklama sözleşmesi', () => {
   });
 
   it('aynı kaynağı iki kez eklemez', async () => {
-    const store = { token: 't' };
+    const store = { token: 't', sniff: { enabled: true } };
     const { chromeStub } = await loadWorker(store, async () => RAW);
     const details = {
       tabId: 6,
@@ -566,7 +652,11 @@ describe('background.js kaynak koklama sözleşmesi', () => {
     await vi.waitFor(() => expect(store['res:9']).toBeUndefined());
 
     store['res:10'] = [{ url: 'https://x/b.mp4', kind: 'video', size: 1 }];
+    const menusBefore = chromeStub.calls.menus.length;
     chromeStub.tabUpdatedListeners[0](10, { url: 'https://x/yeni' }, { id: 10, url: 'https://x/yeni' });
-    await vi.waitFor(() => expect(store['res:10']).toBeUndefined());
+    await vi.waitFor(() => {
+      expect(store['res:10']).toBeUndefined();
+      expect(chromeStub.calls.menus.length).toBeGreaterThan(menusBefore);
+    });
   });
 });

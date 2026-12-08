@@ -26,14 +26,15 @@
  * kapatılabilir ve koşullu öğeler (sayfa içeriği, tüm kaynaklar) yalnız geçerli
  * oldukları sayfada görünür — desteklenmeyen sayfada ölü öğe durmaz.
  */
-import { canonicalizeUrl, readOutbox, removeKeys } from './outbox.js';
+import { canonicalizeUrl, OUTBOX_KEY, pendingCount, readOutbox, removeKeys } from './outbox.js';
+import { featureGranted } from './permissions.js';
 
 const FLUSH_ALARM = 'jv-flush';
 const DEFAULT_ENDPOINT = 'http://127.0.0.1:48120/collect';
 
 /** IDM'in "File Types" listesi: bu uzantılar otomatik devralınır. */
 const DEFAULT_CAPTURE = {
-  enabled: true,
+  enabled: false,
   extensions: [
     'zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso', 'dmg', 'img', 'torrent',
     'exe', 'msi', 'apk', 'deb', 'rpm',
@@ -43,8 +44,9 @@ const DEFAULT_CAPTURE = {
   ],
 };
 
-/** Sağ tık menüsü: her öğe ayrı açılıp kapatılabilir. */
+/** Sağ tık menüsü: ana anahtar + her öğe ayrı açılıp kapatılabilir. */
 const DEFAULT_MENUS = {
+  enabled: false,
   link: true,
   image: true,
   media: true,
@@ -53,6 +55,9 @@ const DEFAULT_MENUS = {
   pageSilent: true,
   batch: true,
 };
+
+/** Sayfa kaynağı koklama: izin verilene kadar kapalı. */
+const DEFAULT_SNIFF = { enabled: false };
 
 const MENU_LINK = 'jv-link';
 const MENU_IMAGE = 'jv-image';
@@ -116,13 +121,48 @@ function ensureAlarm() {
   });
 }
 
+/** Rozet metni: 0 boş, 999 üstü kısaltılır (Chrome rozeti ~4 karakter gösterir). */
+export function badgeText(count) {
+  const n = Number(count) || 0;
+  if (n <= 0) return '';
+  return n > 999 ? '999+' : String(n);
+}
+
+function setTitle(details) {
+  if (!chrome.action || !chrome.action.setTitle) return Promise.resolve();
+  return Promise.resolve(chrome.action.setTitle(details)).catch(() => {});
+}
+
+/**
+ * Global rozet = bekleyen outbox sayısı. Açılışta, kuyruk değişiminde ve
+ * aktarım sonrasında çağrılır; 0'da metni temizler.
+ */
+export async function syncPendingBadge() {
+  if (!chrome.action) return;
+  const count = await pendingCount(storage);
+  await Promise.resolve(
+    chrome.action.setBadgeText({ text: badgeText(count) }),
+  ).catch(() => {});
+  if (count > 0) {
+    await Promise.resolve(
+      chrome.action.setBadgeBackgroundColor({ color: '#ff3b30' }),
+    ).catch(() => {});
+  }
+  await setTitle({
+    title: count > 0 ? `${count} kayıt aktarım bekliyor` : 'JointVault Collector',
+  });
+}
+
 /**
  * Kuyruğu aktar. Ağ yoksa ya da yetki reddedilirse kuyruk **silinmez**.
  * @returns {Promise<{state: string, pending?: number, sent?: number}>}
  */
 async function flush() {
   const { items } = await readOutbox(storage);
-  if (items.length === 0) return { state: 'empty' };
+  if (items.length === 0) {
+    await syncPendingBadge();
+    return { state: 'empty' };
+  }
 
   const cfg = await chrome.storage.local.get({ endpoint: DEFAULT_ENDPOINT, token: '' });
   const token = (cfg.token || '').trim();
@@ -145,6 +185,7 @@ async function flush() {
     storage,
     items.map((it) => canonicalizeUrl(it.url)),
   );
+  await syncPendingBadge();
   return { state: 'sent', sent: items.length, pending: remaining };
 }
 
@@ -289,6 +330,8 @@ async function requestContentDownload({ url, title, silent }) {
  * açıktır (Chrome bu olayda dönüş değerini yok sayar).
  */
 async function handleCreated(item) {
+  // İzin yoksa API zaten bağlı değildir; yine de ayar/izin ikisini birlikte iste.
+  if (!(await featureGranted('capture'))) return;
   const cfg = await captureSettings();
   if (!cfg.enabled) return;
   // `item.filename` TAM yoldur; adı ayıkla, yoksa URL'den türet.
@@ -321,7 +364,9 @@ async function handleCreated(item) {
 async function rebuildMenus(tab) {
   if (!chrome.contextMenus) return;
   const cfg = await menuSettings();
+  const allowed = await featureGranted('menus');
   await new Promise((resolve) => chrome.contextMenus.removeAll(() => resolve()));
+  if (!allowed || !cfg.enabled) return;
 
   const add = (id, title, contexts) => chrome.contextMenus.create({ id, title, contexts });
 
@@ -471,14 +516,22 @@ async function clearResources(tabId) {
 
 async function paintBadge(tabId, count) {
   if (!chrome.action) return;
+  const pending = await pendingCount(storage);
   await Promise.resolve(
-    chrome.action.setBadgeText({ tabId, text: count > 0 ? String(count) : '' }),
+    chrome.action.setBadgeText({ tabId, text: badgeText(count) }),
   ).catch(() => {});
   if (count > 0) {
     await Promise.resolve(
       chrome.action.setBadgeBackgroundColor({ tabId, color: '#007aff' }),
     ).catch(() => {});
   }
+  const title =
+    count > 0
+      ? `${count} kaynak${pending > 0 ? ` · ${pending} bekleyen aktarım` : ''}`
+      : pending > 0
+        ? `${pending} kayıt aktarım bekliyor`
+        : 'JointVault Collector';
+  await setTitle({ tabId, title });
 }
 
 /** Koklanan kaynağı sekme listesine ekler; rozeti, paneli ve menüyü tazeler. */
@@ -524,16 +577,65 @@ async function injectPanel(tabId) {
   await chrome.scripting.executeScript({ target: { tabId }, files: ['panel.js'] }).catch(() => {});
 }
 
-if (chrome.webRequest) {
-  chrome.webRequest.onHeadersReceived.addListener(
-    (details) => {
-      if (details.tabId < 0) return;
-      const found = sniffedResource(details);
-      if (found) void rememberResource(details.tabId, found);
-    },
-    { urls: ['*://*/*'] },
-    ['responseHeaders'],
-  );
+// ------------------------------------------------------------- izin kablolama
+/*
+ * Opsiyonel izinler: API yalnız izin verildiğinde vardır. Bu yüzden dinleyiciler
+ * modül açılışında ve izin değişiminde ayrı ayrı bağlanır. Servis çalışanı
+ * yeniden başlarsa modül açılışı yine bağlar.
+ */
+const wired = { downloads: false, sniff: false, menus: false };
+let sniffOn = false;
+
+const sniffListener = (details) => {
+  if (!sniffOn) return;
+  if (details.tabId < 0) return;
+  const found = sniffedResource(details);
+  if (found) void rememberResource(details.tabId, found);
+};
+
+function wireDownloads() {
+  if (!chrome.downloads || wired.downloads) return;
+  chrome.downloads.onCreated.addListener(handleCreated);
+  wired.downloads = true;
+}
+
+function wireSniffing() {
+  if (!chrome.webRequest || wired.sniff) return;
+  try {
+    chrome.webRequest.onHeadersReceived.addListener(
+      sniffListener,
+      { urls: ['*://*/*'] },
+      ['responseHeaders'],
+    );
+    wired.sniff = true;
+  } catch {
+    // Host izni henüz yok: izin gelince yeniden denenir.
+  }
+}
+
+function wireMenus() {
+  if (!chrome.contextMenus || wired.menus) return;
+  chrome.contextMenus.onClicked.addListener(handleMenuClick);
+  wired.menus = true;
+}
+
+function wireFeatureApis() {
+  wireDownloads();
+  wireSniffing();
+  wireMenus();
+}
+
+/** Koklama hem ayar hem izin ister; ikisi de yoksa listener erken döner. */
+async function refreshSniffFlag() {
+  const { sniff } = await chrome.storage.local.get({ sniff: DEFAULT_SNIFF });
+  sniffOn = sniff.enabled === true && (await featureGranted('sniff'));
+}
+
+async function applyPermissionsChange() {
+  await refreshSniffFlag();
+  wireFeatureApis();
+  await refreshMenusForActiveTab();
+  await syncPendingBadge();
 }
 
 if (chrome.tabs) {
@@ -554,30 +656,46 @@ if (chrome.tabs) {
 
 // ------------------------------------------------------------------ kablolama
 
-if (chrome.downloads) {
-  chrome.downloads.onCreated.addListener(handleCreated);
-}
-
-if (chrome.contextMenus) {
-  chrome.contextMenus.onClicked.addListener(handleMenuClick);
-}
-
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === FLUSH_ALARM) void flush();
 });
 
-// Menü anahtarları değişince menü hemen tazelenir (yeniden yükleme gerekmez).
+// Kuyruk değişince rozet; menü/koklama anahtarları değişince ilgili hat.
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.menus) void refreshMenusForActiveTab();
+  if (area !== 'local') return;
+  if (changes[OUTBOX_KEY]) void syncPendingBadge();
+  if (changes.sniff) void refreshSniffFlag();
+  if (changes.menus) void refreshMenusForActiveTab();
 });
+
+if (chrome.permissions && chrome.permissions.onAdded) {
+  chrome.permissions.onAdded.addListener(() => {
+    void applyPermissionsChange();
+  });
+  if (chrome.permissions.onRemoved) {
+    chrome.permissions.onRemoved.addListener(() => {
+      void applyPermissionsChange();
+    });
+  }
+}
 
 chrome.runtime.onStartup.addListener(() => {
   ensureAlarm();
+  wireFeatureApis();
+  void refreshSniffFlag();
   void refreshMenusForActiveTab();
+  void syncPendingBadge();
 });
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((details) => {
   ensureAlarm();
+  wireFeatureApis();
+  void refreshSniffFlag();
   void refreshMenusForActiveTab();
+  void syncPendingBadge();
+  // Güncelleme sonrası izinler opsiyonel oldu: popup bir kez anlatsın.
+  if (details && details.reason === 'update') {
+    void chrome.storage.local.set({ extPermissionsNotice: true });
+  }
 });
 
 /*
@@ -614,10 +732,17 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     );
     return true;
   }
+  if (msg.type === 'jv-permissions-changed') {
+    applyPermissionsChange().then(() => respond({ ok: true }));
+    return true;
+  }
   return false;
 });
 
 ensureAlarm();
+wireFeatureApis();
+void refreshSniffFlag();
+void syncPendingBadge();
 void refreshMenusForActiveTab();
 
 export { sniffedResource, isPlatformUrl, rebuildMenus, DEFAULT_MENUS, SNIFF_MIN_BYTES };
