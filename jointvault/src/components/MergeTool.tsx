@@ -6,9 +6,10 @@ import { Button } from '@/components/ui/button';
 import { PageSurface } from '@/components/ui/page-surface';
 import { useNotice } from '@/components/ui/notice';
 import { listItems, recordConversionJob, updateItem } from '@/lib/db/client';
-import type { Item } from '@/lib/db/types';
+import type { ConversionJobRow, Item } from '@/lib/db/types';
 import { startMerge, useMergeProgress } from '@/lib/merge';
 import { basenameOf, mergeOutputPath } from '@/lib/convert-path';
+import { inspectExistingPaths } from '@/lib/conversion-run';
 import { useComponentInstaller } from '@/components/ComponentInstaller';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
 import { describeError } from '@/lib/errors';
@@ -30,11 +31,14 @@ interface MergeToolProps {
   onDone: () => void;
   /** Verilirse başlıkta "Araçlar'a dön" eylemi çizilir. */
   onClose?: () => void;
+  /** Araç geçmişinden gelen form dolgusu; iş kendiliğinden başlamaz. */
+  prefill?: ConversionJobRow | null;
 }
 
-export function MergeTool({ refreshKey, onDone, onClose }: MergeToolProps) {
+export function MergeTool({ refreshKey, onDone, onClose, prefill }: MergeToolProps) {
   const notice = useNotice();
   const [vaultSources, setVaultSources] = useState<MergeSource[]>([]);
+  const [vaultLoaded, setVaultLoaded] = useState(false);
   const [queue, setQueue] = useState<MergeSource[]>([]);
   const [percent, setPercent] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -42,13 +46,53 @@ export function MergeTool({ refreshKey, onDone, onClose }: MergeToolProps) {
   const [outputs, setOutputs] = useState<MergeOutput[]>([]);
   const jobIdRef = useRef<string | null>(null);
   const dragFromRef = useRef<number | null>(null);
+  const appliedPrefillRef = useRef<string | null>(null);
   const installer = useComponentInstaller();
 
   useEffect(() => {
     void listItems()
-      .then((items: Item[]) => setVaultSources(toVaultSources(items)))
-      .catch(() => setVaultSources([]));
+      .then((items: Item[]) => {
+        setVaultSources(toVaultSources(items));
+        setVaultLoaded(true);
+      })
+      .catch(() => {
+        setVaultSources([]);
+        setVaultLoaded(true);
+      });
   }, [refreshKey]);
+
+  useEffect(() => {
+    if (!prefill || prefill.job_kind !== 'merge' || !vaultLoaded) return;
+    if (appliedPrefillRef.current === prefill.id) return;
+    const inputs = prefill.inputs.length > 0 ? prefill.inputs : [prefill.input_path];
+    let live = true;
+    void inspectExistingPaths(inputs).then((existing) => {
+      if (!live) return;
+      appliedPrefillRef.current = prefill.id;
+      if (existing === null) {
+        setError('Kaynak dosyaların durumu okunamadı.');
+        return;
+      }
+      const missing = inputs.filter((path) => !existing.has(path));
+      if (missing.length > 0) {
+        setError(`Kaynak dosya artık yok: ${missing.map(basenameOf).join(', ')}.`);
+        return;
+      }
+      setQueue(
+        inputs.map((path) => ({
+          label: basenameOf(path),
+          inputPath: path,
+          itemId: vaultSources.find((source) => source.inputPath === path)?.itemId,
+        })),
+      );
+      setOutputs([]);
+      setError(null);
+      notice.push({ text: 'Geçmişten yüklendi; başlatmak için Birleştir’e bas.', tone: 'info' });
+    });
+    return () => {
+      live = false;
+    };
+  }, [prefill, vaultLoaded, vaultSources, notice]);
 
   useMergeProgress((e) => {
     if (e.jobId === jobIdRef.current) setPercent(Math.round(e.percent));

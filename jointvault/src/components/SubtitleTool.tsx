@@ -8,7 +8,7 @@ import { PageSurface } from '@/components/ui/page-surface';
 import { useNotice } from '@/components/ui/notice';
 import { getItem, getTagsForItem, listItems, recordConversionJob, updateItem } from '@/lib/db/client';
 import { applyCategorization, categorizeAndTagItem, getAiStatus, indexItemChunks, shouldApplySuggestion } from '@/lib/ai';
-import type { Item } from '@/lib/db/types';
+import type { ConversionJobRow, Item } from '@/lib/db/types';
 import {
   embedSubtitle,
   extractSubtitle,
@@ -22,6 +22,7 @@ import {
 } from '@/lib/whisper';
 import { basenameOf, embedOutputPath, extractSrtPath, transcriptSrtPath } from '@/lib/convert-path';
 import { familyOfPath } from '@/lib/conversion';
+import { inspectExistingPaths } from '@/lib/conversion-run';
 import { toVaultSources } from '@/lib/vault-sources';
 import { useComponentInstaller } from '@/components/ComponentInstaller';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
@@ -43,6 +44,8 @@ interface SubtitleToolProps {
   onDone: () => void;
   /** Verilirse başlıkta "Araçlar'a dön" eylemi çizilir. */
   onClose?: () => void;
+  /** Araç geçmişinden gelen form dolgusu; iş kendiliğinden başlamaz. */
+  prefill?: ConversionJobRow | null;
 }
 
 type BusyKind = '' | 'transcribe' | 'embed' | 'extract';
@@ -53,8 +56,9 @@ const LANGS: { id: WhisperLang; label: string }[] = [
   { id: 'en', label: 'İngilizce' },
 ];
 
-export function SubtitleTool({ refreshKey, onDone, onClose }: SubtitleToolProps) {
+export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleToolProps) {
   const [sources, setSources] = useState<SubtitleSource[]>([]);
+  const [vaultLoaded, setVaultLoaded] = useState(false);
   const [selected, setSelected] = useState<SubtitleSource | null>(null);
   const [lang, setLang] = useState<WhisperLang>('auto');
   const [model, setModel] = useState(() => getWhisperModel());
@@ -74,6 +78,7 @@ export function SubtitleTool({ refreshKey, onDone, onClose }: SubtitleToolProps)
     newCategory?: { parent: string; child: string } | null;
   } | null>(null);
   const jobIdRef = useRef<string | null>(null);
+  const appliedPrefillRef = useRef<string | null>(null);
   const installer = useComponentInstaller();
   const notice = useNotice();
 
@@ -114,8 +119,12 @@ export function SubtitleTool({ refreshKey, onDone, onClose }: SubtitleToolProps)
         const next = toVaultSources(items);
         setSources(next);
         setSelected((prev) => (prev && next.some((s) => s.inputPath === prev.inputPath) ? prev : null));
+        setVaultLoaded(true);
       })
-      .catch(() => setSources([]));
+      .catch(() => {
+        setSources([]);
+        setVaultLoaded(true);
+      });
     setModel(getWhisperModel());
     void getWhisperStatus().then(setStatus);
   }, [refreshKey]);
@@ -123,6 +132,52 @@ export function SubtitleTool({ refreshKey, onDone, onClose }: SubtitleToolProps)
   useWhisperProgress((e) => {
     if (e.jobId === jobIdRef.current) setPercent(Math.round(e.percent));
   });
+
+  useEffect(() => {
+    if (!prefill || !vaultLoaded) return;
+    if (!['embed', 'extract', 'transcribe'].includes(prefill.job_kind)) return;
+    if (appliedPrefillRef.current === prefill.id) return;
+    const input = prefill.inputs[0] ?? prefill.input_path;
+    const srt = typeof prefill.settings.srt_path === 'string' ? prefill.settings.srt_path : null;
+    const paths = srt ? [input, srt] : [input];
+    let live = true;
+    void inspectExistingPaths(paths).then((existing) => {
+      if (!live) return;
+      appliedPrefillRef.current = prefill.id;
+      if (existing === null) {
+        setError('Kaynak dosyaların durumu okunamadı.');
+        return;
+      }
+      const missing = paths.filter((path) => !existing.has(path));
+      if (missing.length > 0) {
+        setError(`Kaynak dosya artık yok: ${missing.map(basenameOf).join(', ')}.`);
+        return;
+      }
+      setSelected({
+        label: basenameOf(input),
+        inputPath: input,
+        itemId: sources.find((source) => source.inputPath === input)?.itemId,
+      });
+      const language = prefill.settings.language;
+      if (language === 'auto' || language === 'tr' || language === 'en') setLang(language);
+      const model = prefill.settings.model;
+      if (
+        model === 'tiny' ||
+        model === 'base' ||
+        model === 'small' ||
+        model === 'large-v3' ||
+        model === 'large-v3-q5_0'
+      ) {
+        setModel(model);
+      }
+      if (srt) setCustomSrt(srt);
+      setError(null);
+      notice.push({ text: 'Geçmişten yüklendi; işlemi yeniden başlatabilirsin.', tone: 'info' });
+    });
+    return () => {
+      live = false;
+    };
+  }, [prefill, vaultLoaded, sources, notice]);
 
   const pickExternal = async (): Promise<void> => {
     try {

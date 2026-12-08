@@ -42,7 +42,7 @@ import { getAiStatus, isAiEnabled } from '@/lib/ai';
 import { initItemIndexRefresh } from '@/lib/ai-index';
 import { classifyDbError, type DbInitError } from '@/lib/db/db-errors';
 import { pushDest, stepDest, type NavHistory } from '@/lib/nav-history';
-import type { Category, Collection, Item, Tag } from '@/lib/db/types';
+import type { Category, Collection, ConversionJobRow, Item, Tag } from '@/lib/db/types';
 import { startDownload, type DownloadQuality } from '@/lib/downloads';
 import { cycleTheme } from '@/lib/theme';
 
@@ -108,6 +108,8 @@ function App() {
   const [quickDlOpen, setQuickDlOpen] = useState(false);
   const [quickDlUrl, setQuickDlUrl] = useState('');
   const [toolboxTool, setToolboxTool] = useState<'merge' | 'silence' | 'gif' | 'subtitle' | 'duplicates' | null>(null);
+  // Geçmiş satırından açılan araç formu; iş kendiliğinden başlamaz.
+  const [toolPrefill, setToolPrefill] = useState<ConversionJobRow | null>(null);
   // AI açık/kapalı TEK karar noktasından okunur; `null` = henüz bilinmiyor.
   // Bilinmeyen durumda yüzeyler yanıltıcı "kapalı" göstermez (fail-closed
   // kararı yalnızca `isAiEnabled` verir, UI onu aynen yansıtır).
@@ -289,6 +291,23 @@ function App() {
   const openCollections = (): void => openRoute('collections');
   const openConverter = (): void => openRoute('converter');
   const openToolbox = (): void => openRoute('toolbox');
+  const closeToolboxTool = (): void => {
+    setToolboxTool(null);
+    setToolPrefill(null);
+  };
+  const openToolFromHistory = (row: ConversionJobRow): void => {
+    const tool =
+      row.job_kind === 'merge'
+        ? 'merge'
+        : row.job_kind === 'silence'
+          ? 'silence'
+          : row.job_kind === 'gif'
+            ? 'gif'
+            : 'subtitle';
+    setToolPrefill(row);
+    openRoute('toolbox');
+    setToolboxTool(tool);
+  };
   const openMerge = (): void => {
     openRoute('toolbox');
     setToolboxTool('merge');
@@ -752,18 +771,41 @@ function App() {
               ) : route === 'converter' ? (
                 <ConversionStudio refreshKey={refreshKey} onDone={refresh} />
               ) : toolboxTool === 'duplicates' ? (
-                <DuplicatesView onDone={refresh} onClose={() => setToolboxTool(null)} />
+                <DuplicatesView onDone={refresh} onClose={closeToolboxTool} />
               ) : toolboxTool === 'merge' ? (
-                <MergeTool refreshKey={refreshKey} onDone={refresh} onClose={() => setToolboxTool(null)} />
+                <MergeTool
+                  refreshKey={refreshKey}
+                  onDone={refresh}
+                  onClose={closeToolboxTool}
+                  prefill={toolPrefill}
+                />
               ) : toolboxTool === 'silence' ? (
-                <SilenceTool refreshKey={refreshKey} onDone={refresh} onClose={() => setToolboxTool(null)} />
+                <SilenceTool
+                  refreshKey={refreshKey}
+                  onDone={refresh}
+                  onClose={closeToolboxTool}
+                  prefill={toolPrefill}
+                />
               ) : toolboxTool === 'gif' ? (
-                <GifTool refreshKey={refreshKey} onDone={refresh} onClose={() => setToolboxTool(null)} />
+                <GifTool
+                  refreshKey={refreshKey}
+                  onDone={refresh}
+                  onClose={closeToolboxTool}
+                  prefill={toolPrefill}
+                />
               ) : toolboxTool ? (
-                <SubtitleTool refreshKey={refreshKey} onDone={refresh} onClose={() => setToolboxTool(null)} />
+                <SubtitleTool
+                  refreshKey={refreshKey}
+                  onDone={refresh}
+                  onClose={closeToolboxTool}
+                  prefill={toolPrefill}
+                />
               ) : (
                 <ToolboxHub
+                  refreshKey={refreshKey}
+                  onRerunJob={openToolFromHistory}
                   onPick={(toolId) => {
+                    setToolPrefill(null);
                     if (toolId === 'merge') setToolboxTool('merge');
                     else if (toolId === 'silence') setToolboxTool('silence');
                     else if (toolId === 'gif') setToolboxTool('gif');

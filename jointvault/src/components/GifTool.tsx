@@ -7,9 +7,10 @@ import { Select } from '@/components/ui/select';
 import { TrimEditor } from '@/components/TrimEditor';
 import { useNotice } from '@/components/ui/notice';
 import { listItems, recordConversionJob, updateItem } from '@/lib/db/client';
-import type { Item } from '@/lib/db/types';
+import type { ConversionJobRow, Item } from '@/lib/db/types';
 import { startGif, useGifProgress, type GifFormat } from '@/lib/gif';
 import { basenameOf, gifOutputPath } from '@/lib/convert-path';
+import { inspectExistingPaths } from '@/lib/conversion-run';
 import { useComponentInstaller } from '@/components/ComponentInstaller';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
 import { describeError } from '@/lib/errors';
@@ -31,15 +32,18 @@ interface GifToolProps {
   onDone: () => void;
   /** Verilirse başlıkta "Araçlar'a dön" eylemi çizilir. */
   onClose?: () => void;
+  /** Araç geçmişinden gelen form dolgusu; iş kendiliğinden başlamaz. */
+  prefill?: ConversionJobRow | null;
 }
 
 const WIDTHS = [320, 480, 640];
 const FPSES = [10, 12, 15];
 const MAX_SECS: Record<GifFormat, number> = { gif: 15, webm: 30 };
 
-export function GifTool({ refreshKey, onDone, onClose }: GifToolProps) {
+export function GifTool({ refreshKey, onDone, onClose, prefill }: GifToolProps) {
   const notice = useNotice();
   const [sources, setSources] = useState<GifSource[]>([]);
+  const [vaultLoaded, setVaultLoaded] = useState(false);
   const [selected, setSelected] = useState<GifSource | null>(null);
   const [format, setFormat] = useState<GifFormat>('gif');
   const [width, setWidth] = useState(480);
@@ -51,6 +55,7 @@ export function GifTool({ refreshKey, onDone, onClose }: GifToolProps) {
   const [error, setError] = useState<string | null>(null);
   const [outputs, setOutputs] = useState<GifOutput[]>([]);
   const jobIdRef = useRef<string | null>(null);
+  const appliedPrefillRef = useRef<string | null>(null);
   const installer = useComponentInstaller();
 
   useEffect(() => {
@@ -59,9 +64,52 @@ export function GifTool({ refreshKey, onDone, onClose }: GifToolProps) {
         const next = toVaultSources(items);
         setSources(next);
         setSelected((prev) => (prev && next.some((s) => s.inputPath === prev.inputPath) ? prev : null));
+        setVaultLoaded(true);
       })
-      .catch(() => setSources([]));
+      .catch(() => {
+        setSources([]);
+        setVaultLoaded(true);
+      });
   }, [refreshKey]);
+
+  useEffect(() => {
+    if (!prefill || prefill.job_kind !== 'gif' || !vaultLoaded) return;
+    if (appliedPrefillRef.current === prefill.id) return;
+    const input = prefill.inputs[0] ?? prefill.input_path;
+    let live = true;
+    void inspectExistingPaths([input]).then((existing) => {
+      if (!live) return;
+      appliedPrefillRef.current = prefill.id;
+      if (existing === null) {
+        setError('Kaynak dosyanın durumu okunamadı.');
+        return;
+      }
+      if (!existing.has(input)) {
+        setError(`Kaynak dosya artık yok: ${basenameOf(input)}.`);
+        return;
+      }
+      setSelected({
+        label: basenameOf(input),
+        inputPath: input,
+        itemId: sources.find((source) => source.inputPath === input)?.itemId,
+      });
+      const format = prefill.settings.format;
+      if (format === 'gif' || format === 'webm') setFormat(format);
+      const width = prefill.settings.width;
+      if (typeof width === 'number' && Number.isFinite(width)) setWidth(width);
+      const fps = prefill.settings.fps;
+      if (typeof fps === 'number' && Number.isFinite(fps)) setFps(fps);
+      const from = prefill.settings.from;
+      if (typeof from === 'number' && Number.isFinite(from)) setFrom(from);
+      const to = prefill.settings.to;
+      if (typeof to === 'number' && Number.isFinite(to)) setTo(to);
+      setError(null);
+      notice.push({ text: 'Geçmişten yüklendi; üretimi yeniden başlatabilirsin.', tone: 'info' });
+    });
+    return () => {
+      live = false;
+    };
+  }, [prefill, vaultLoaded, sources, notice]);
 
   useGifProgress((e) => {
     if (e.jobId === jobIdRef.current) setPercent(Math.round(e.percent));
