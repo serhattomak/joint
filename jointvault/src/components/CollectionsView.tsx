@@ -572,8 +572,14 @@ export function CollectionsView({
       }
     >
       {/* SEKME DÜĞMELERİ VE ARAMA ÇUBUĞU */}
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-1">
+      <div
+        data-testid="collections-toolbar"
+        className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between"
+      >
+        <div
+          data-testid="collections-tabs"
+          className="flex min-w-0 flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
+        >
           <button
             type="button"
             onClick={() => {
@@ -652,7 +658,7 @@ export function CollectionsView({
         </div>
 
         {/* Canlı arama */}
-        <div className="relative w-full sm:w-64">
+        <div className="relative w-full min-w-0 md:w-64 md:shrink-0">
           <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={searchFilter}

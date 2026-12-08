@@ -125,6 +125,23 @@ const buttonByText = (text: string): HTMLButtonElement | undefined =>
   );
 
 describe('CollectionsView — kapak, sıra ve akıllı koleksiyon', () => {
+  it('üst çubuk 768px üstünde satıra geçer, sekmeler sarar ve arama daralır', async () => {
+    await mount();
+
+    const toolbar = document.body.querySelector<HTMLElement>('[data-testid="collections-toolbar"]');
+    expect(toolbar).not.toBeNull();
+    expect(toolbar?.className).toContain('md:flex-row');
+    expect(toolbar?.className).not.toContain('sm:flex-row');
+
+    const tabs = document.body.querySelector<HTMLElement>('[data-testid="collections-tabs"]');
+    expect(tabs?.className).toContain('flex-wrap');
+
+    const search = document.body.querySelector<HTMLInputElement>(
+      'input[placeholder="Koleksiyon ara…"]',
+    );
+    expect(search?.parentElement?.className).toContain('md:w-64');
+  });
+
   it('koleksiyon kartı kapak URL’sini ve açıklamayı gösterir', async () => {
     await mount();
     const image = document.body.querySelector<HTMLImageElement>('img[src="https://example.com/cover.jpg"]');
