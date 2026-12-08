@@ -168,7 +168,7 @@ function SmartNavButton({
         compact ? 'shrink-0 px-2 text-xs whitespace-nowrap' : 'w-full pl-7 text-sm'
       } ${
         active
-          ? 'bg-primary/10 font-medium text-primary'
+          ? 'bg-card font-medium text-foreground'
           : 'text-rail-foreground/55 hover:bg-card/50 hover:text-rail-foreground'
       }`}
     >
