@@ -159,6 +159,7 @@ export async function createItem(input: NewItem): Promise<Item> {
     download_status: 'none',
     download_error: null,
     converted_path: null,
+    deleted_at: null,
     created_at: now(),
     updated_at: now(),
   };

@@ -264,6 +264,76 @@ describe('runMigrations — göç 8 (kategori hiyerarşisi)', () => {
   });
 });
 
+describe('runMigrations — göç 13 (yumuşak silme)', () => {
+  const itemColumns = (db: DatabaseSync): string[] =>
+    db
+      .prepare("SELECT name FROM pragma_table_info('items')")
+      .all()
+      .map((row) => String((row as { name: unknown }).name));
+
+  /** Göç 13 ÖNCESİ gerçek bir arşiv: items, source'a kadar taşır, sürümü 12. */
+  const dbAtVersion12 = (): DatabaseSync => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE items (
+      id TEXT PRIMARY KEY,
+      url TEXT NOT NULL,
+      title TEXT,
+      note TEXT,
+      platform TEXT NOT NULL DEFAULT 'other',
+      thumbnail TEXT,
+      search_text TEXT,
+      favorite INTEGER NOT NULL DEFAULT 0,
+      collection_id TEXT,
+      user_id TEXT,
+      local_path TEXT,
+      download_status TEXT NOT NULL DEFAULT 'none',
+      download_error TEXT,
+      converted_path TEXT,
+      source TEXT,
+      created_at TEXT,
+      updated_at TEXT
+    )`);
+    db.exec('PRAGMA user_version = 12');
+    return db;
+  };
+
+  it('v12 arşive deleted_at kolonunu ve indeksini ekler, veriyi korur', async () => {
+    // Arrange
+    const db = dbAtVersion12();
+    db.exec(
+      "INSERT INTO items (id, url, platform, created_at, updated_at) VALUES ('i1','https://a','x','2026-01-01','2026-01-01')",
+    );
+
+    // Act
+    const result = await runMigrations(sqliteExecutor(db));
+
+    // Assert: yalnız göç 13 uygulanmış; kolon ve indeks gelmiş; satır duruyor.
+    expect(result.applied).toEqual([13]);
+    expect(itemColumns(db)).toContain('deleted_at');
+    const indexes = db
+      .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_items_deleted_at'")
+      .all();
+    expect(indexes).toHaveLength(1);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM items').get()).toEqual({ n: 1 });
+  });
+
+  it('taze arşivde (göç 1 kolonu zaten kurmuşsa) hata vermez, indeksi kurar', async () => {
+    /* Taze DB'de göç 1 bugünkü şemayı kurar (kolon dahil); göç 13'ün ALTER'i
+       "duplicate column name" görüp yok sayılmalı, indeks kurulmalıdır (R1). */
+    // Arrange + Act
+    const db = new DatabaseSync(':memory:');
+    const result = await runMigrations(sqliteExecutor(db));
+
+    // Assert
+    expect(result.to).toBe(LATEST);
+    expect(itemColumns(db)).toContain('deleted_at');
+    const indexes = db
+      .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_items_deleted_at'")
+      .all();
+    expect(indexes).toHaveLength(1);
+  });
+});
+
 describe('runMigrations — yedek kancası', () => {
   it('bekleyen göç varsa beforeApply bir kez çağrılır', async () => {
     // Arrange

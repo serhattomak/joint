@@ -185,6 +185,17 @@ export const MIGRATIONS: Migration[] = [
     statements: ['ALTER TABLE items ADD COLUMN source TEXT'],
     ignore: /duplicate column name/i,
   },
+  {
+    version: 13,
+    description: 'items.deleted_at (yumuşak silme)',
+    // Taze arşivde göç 1 şemayı kolonla kurar; ALTER "duplicate column" görüp
+    // yok sayar (R1: migrations.ts mekanizması gereği ignore zorunlu).
+    statements: [
+      'ALTER TABLE items ADD COLUMN deleted_at TEXT NULL',
+      'CREATE INDEX IF NOT EXISTS idx_items_deleted_at ON items(deleted_at)',
+    ],
+    ignore: /duplicate column name/i,
+  },
 ];
 
 /** Sürümü `current` olan bir arşivden sonra uygulanacak göçleri sırayla döndürür. */

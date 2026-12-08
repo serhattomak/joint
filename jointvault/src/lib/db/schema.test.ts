@@ -75,6 +75,9 @@ describe('initDb şema yolu', () => {
   });
 
   it('idx_ önekli indeksleri oluşturur', () => {
+    /* idx_items_deleted_at bilinçli olarak burada YOK: göç 1 eski (sürümsüz)
+       arşivlerde mevcut items tablosuna karşı çalışır; kolonu henüz taşımayan
+       tabloda indeks açamaz. İndeks yalnızca göç 13'te yaşar (R1b). */
     expect(run.indexes).toEqual([
       'idx_articles_scraped_at',
       'idx_categories_parent',
@@ -93,6 +96,20 @@ describe('initDb şema yolu', () => {
     ]);
   });
 
+  it('items.deleted_at kolonunu taşır', () => {
+    // Arrange + Act: şema taze bir SQLite'ta birebir çalışır.
+    const db = new DatabaseSync(':memory:');
+    for (const sql of splitSqlStatements(SCHEMA_SQL)) db.exec(sql);
+    const cols = db
+      .prepare("SELECT name FROM pragma_table_info('items')")
+      .all()
+      .map((row) => String((row as { name: unknown }).name));
+
+    // Assert: yumuşak silme kolonu ve önceki göçlerin kolonları yerinde.
+    expect(cols).toContain('deleted_at');
+    expect(cols).toContain('source');
+  });
+
   it('parça sayısı tam beklenen değerde kalır (sessiz bölünme koruması)', () => {
     /* Bir yorumdaki ';' parçayı ortadan keserse sayı DÜŞER ve bu test haber verir.
        Şema bilinçli değişirse sayı da bilinçli güncellenir — değişim dedektörü. */
@@ -101,7 +118,7 @@ describe('initDb şema yolu', () => {
     // Act
     const statementCount = splitSqlStatements(SCHEMA_SQL).length;
 
-    // Assert — göç 8'de hiyerarşi indeksi eklendi (+1).
+    // Assert — indeks göç 13'te yaşar; şema yalnız kolon satırı kazandı (aynı parça).
     expect(statementCount).toBe(26);
   });
 });

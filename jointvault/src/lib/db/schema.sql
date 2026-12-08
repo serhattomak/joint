@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS items (
   converted_path TEXT NULL,
   -- Kaynak: telefon erişiminden arşivlenenler 'telefon:<cihaz adı>'; NULL diğer.
   source TEXT NULL,
+  -- Yumuşak silme: NULL = arşivde, dolu = çöpte.
+  deleted_at TEXT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
@@ -71,6 +73,10 @@ CREATE TABLE IF NOT EXISTS item_categories (
 -- Not: bu dosya noktali virgul ile bolunerek calistirilir. initDb bolmeden once
 -- yorum satirlarini dusurur (stripCommentLines), boylece bir yorumun icindeki
 -- ayirac parcayi ortadan kesemez.
+-- idx_items_deleted_at BURADA DEGIL, yalnizca goc 13'te yasar: schema.sql'in
+-- kendisi eski (surumsuz) arsivlerde mevcut items tablosuna karsi calisir ve
+-- kolonu henuz tasiyan bir tabloda indeks acmak acilisi kirar (preAlterDb
+-- testinin yakaladigi tehlike). Goc 4'un indeksleriyle ayni desen.
 CREATE INDEX IF NOT EXISTS idx_items_created_at ON items(created_at);
 CREATE INDEX IF NOT EXISTS idx_items_title_nocase ON items(title COLLATE NOCASE);
 -- FK sutunu: SQLite cocuk sutuna otomatik indeks kurmaz.

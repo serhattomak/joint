@@ -24,6 +24,8 @@ export interface Item {
   download_status: DownloadStatus;
   download_error: string | null;
   converted_path: string | null;
+  /** Yumuşak silme: NULL = arşivde, dolu = çöp kutusunda (göç 13). */
+  deleted_at: string | null;
   created_at: string;
   updated_at: string;
 }
