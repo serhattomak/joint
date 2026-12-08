@@ -77,6 +77,7 @@ import { QUALITY_OPTIONS, getDefaultQuality, resumeDownload, useDownloadProgress
 import { openExternal } from '@/lib/external';
 import { PLATFORM_META, type Platform } from '@/lib/platform';
 import { scrapeAndStoreArticle } from '@/lib/scraper';
+import { appendQuoteToNote } from '@/lib/reader';
 import { useComponentInstaller } from '@/components/ComponentInstaller';
 import { useNotice } from '@/components/ui/notice';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
@@ -293,6 +294,19 @@ export function ItemRecord({
     } finally {
       setScrapeBusy(false);
     }
+  };
+
+  /* Okuyucudaki seçim mevcut notu silmeden Markdown alıntısı olarak eklenir.
+     Kaydedilmemiş not düzenlemeleri korunsun diye güncel `note` state'i kullanılır. */
+  const handleAddNoteQuote = async (selection: string): Promise<void> => {
+    const next = appendQuoteToNote(note, selection, {
+      title: article?.title || title || item.title || item.url,
+      url: item.url,
+    });
+    const saved = await updateItem(item.id, { note: next || null });
+    setNote(next);
+    void indexItemChunks(saved, tags).catch(() => null);
+    onChanged();
   };
 
   const handleAiSummarize = async () => {
@@ -588,6 +602,7 @@ export function ItemRecord({
                 article={article}
                 loading={scrapeBusy}
                 onScrape={handleScrape}
+                onAddToNote={handleAddNoteQuote}
               />
             </div>
           ) : (

@@ -12,6 +12,7 @@ import {
   ImageIcon,
   Loader2,
   Maximize2,
+  Quote,
   RefreshCw,
   User,
   Video,
@@ -24,22 +25,74 @@ import { writeClipboardText } from '@/lib/clipboard';
 import type { Item, ItemArticle } from '@/lib/db/types';
 import { openExternal } from '@/lib/external';
 import { cacheArticleImages, parseArticleImages, parseArticleVideos } from '@/lib/scraper';
+import { describeError } from '@/lib/errors';
+import {
+  readReaderFontSize,
+  READER_FONT_CLASS,
+  writeReaderFontSize,
+  type ReaderFontSize,
+} from '@/lib/reader';
 
 interface ReaderViewProps {
   item: Item;
   article: ItemArticle | null;
   loading?: boolean;
   onScrape: () => Promise<void>;
+  onAddToNote: (selection: string) => Promise<void>;
 }
 
-export function ReaderView({ item, article, loading = false, onScrape }: ReaderViewProps) {
+export function ReaderView({
+  item,
+  article,
+  loading = false,
+  onScrape,
+  onAddToNote,
+}: ReaderViewProps) {
   const notice = useNotice();
   const [copied, setCopied] = useState(false);
   const [cachingImages, setCachingImages] = useState(false);
   const [cacheSuccess, setCacheSuccess] = useState(false);
   const [fullScreenOpen, setFullScreenOpen] = useState(false);
   const [fontSerif, setFontSerif] = useState(false);
-  const [fontSize, setFontSize] = useState<'sm' | 'base' | 'lg'>('base');
+  const [fontSize, setFontSize] = useState<ReaderFontSize>(() => readReaderFontSize());
+  const [selectionText, setSelectionText] = useState('');
+  const [quoteBusy, setQuoteBusy] = useState(false);
+
+  const changeFontSize = (size: ReaderFontSize): void => {
+    setFontSize(size);
+    writeReaderFontSize(size);
+  };
+
+  const captureSelection = (event: React.SyntheticEvent<HTMLElement>): void => {
+    const container = event.currentTarget;
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) {
+      setSelectionText('');
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    // Yalnız makale gövdesi: başlık ve galeri seçimi notaya girmez.
+    if (!container.contains(range.commonAncestorContainer)) {
+      setSelectionText('');
+      return;
+    }
+    setSelectionText(selection.toString().replace(/\r\n?/g, '\n').trim());
+  };
+
+  const handleAddQuote = async (): Promise<void> => {
+    if (!selectionText || quoteBusy) return;
+    setQuoteBusy(true);
+    try {
+      await onAddToNote(selectionText);
+      notice.push({ text: 'Seçim nota eklendi.', tone: 'ok' });
+      window.getSelection()?.removeAllRanges();
+      setSelectionText('');
+    } catch (error) {
+      notice.push({ text: `Nota eklenemedi: ${describeError(error)}`, tone: 'error' });
+    } finally {
+      setQuoteBusy(false);
+    }
+  };
 
   const images = parseArticleImages(article);
   const videos = parseArticleVideos(article);
@@ -112,13 +165,7 @@ export function ReaderView({ item, article, loading = false, onScrape }: ReaderV
     <article
       className={`flex flex-col gap-5 ${
         fontSerif ? 'font-serif' : 'font-sans'
-      } ${
-        fontSize === 'sm'
-          ? 'text-xs'
-          : fontSize === 'lg'
-          ? 'text-base'
-          : 'text-sm'
-      }`}
+      } ${READER_FONT_CLASS[fontSize]}`}
     >
       {/* Header Info */}
       <header className="flex flex-col gap-2.5 border-b border-border/60 pb-4">
@@ -168,7 +215,22 @@ export function ReaderView({ item, article, loading = false, onScrape }: ReaderV
             <span className="truncate max-w-[280px]">{item.url}</span>
           </a>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleAddQuote()}
+              disabled={!selectionText || quoteBusy}
+              className="h-7 px-2 text-2xs gap-1"
+              title={
+                selectionText
+                  ? 'Seçimi nota ekle'
+                  : 'Nota eklemek için önce makale gövdesinden metin seç'
+              }
+            >
+              <Quote className="size-3" />
+              <span>{quoteBusy ? 'Ekleniyor…' : 'Nota ekle'}</span>
+            </Button>
             <Button
               variant="outline"
               size="sm"
@@ -221,7 +283,11 @@ export function ReaderView({ item, article, loading = false, onScrape }: ReaderV
       )}
 
       {/* Formatted Article Body */}
-      <div className="prose prose-invert max-w-none space-y-3.5 leading-relaxed text-foreground/90">
+      <div
+        className="prose prose-invert max-w-none space-y-3.5 leading-relaxed text-foreground/90"
+        onMouseUp={captureSelection}
+        onKeyUp={captureSelection}
+      >
         <MarkdownRenderer content={article.content_markdown || article.content_text} />
       </div>
 
@@ -342,34 +408,30 @@ export function ReaderView({ item, article, loading = false, onScrape }: ReaderV
               >
                 {fontSerif ? 'Sans-serif' : 'Serif'}
               </Button>
-              <div className="flex items-center rounded-sm border border-border bg-card p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setFontSize('sm')}
-                  className={`px-2 py-0.5 text-2xs rounded-xs ${
-                    fontSize === 'sm' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'
-                  }`}
-                >
-                  A-
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFontSize('base')}
-                  className={`px-2 py-0.5 text-2xs rounded-xs ${
-                    fontSize === 'base' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'
-                  }`}
-                >
-                  A
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFontSize('lg')}
-                  className={`px-2 py-0.5 text-2xs rounded-xs ${
-                    fontSize === 'lg' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'
-                  }`}
-                >
-                  A+
-                </button>
+              <div className="flex items-center rounded-sm border border-border bg-card p-0.5" role="group" aria-label="Yazı boyutu">
+                {(
+                  [
+                    { id: 's', label: 'A−', aria: 'Küçük yazı' },
+                    { id: 'm', label: 'A', aria: 'Normal yazı' },
+                    { id: 'l', label: 'A+', aria: 'Büyük yazı' },
+                    { id: 'xl', label: 'A++', aria: 'Çok büyük yazı' },
+                  ] as const
+                ).map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => changeFontSize(option.id)}
+                    aria-label={option.aria}
+                    aria-pressed={fontSize === option.id}
+                    className={`px-2 py-0.5 text-2xs rounded-xs ${
+                      fontSize === option.id
+                        ? 'bg-primary text-primary-foreground'
+                        : 'text-muted-foreground'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
               </div>
             </div>
           </DialogHeader>
