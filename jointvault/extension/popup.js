@@ -1,11 +1,13 @@
 import { enqueue, pendingCount } from "./outbox.js";
+import { featureGranted, requestFeature } from "./permissions.js";
 
 const DEFAULT_ENDPOINT = "http://127.0.0.1:48120/collect";
-const endpointEl = document.getElementById("endpoint");
-const tokenEl = document.getElementById("token");
 const statusEl = document.getElementById("status");
 const statusText = document.getElementById("statusText");
 const permBanner = document.getElementById("permBanner");
+const permBannerText = document.getElementById("permBannerText");
+const bannerSettings = document.getElementById("banner-settings");
+const openSettingsBtn = document.getElementById("open-settings");
 const serverDot = document.getElementById("serverDot");
 const serverStatusText = document.getElementById("serverStatusText");
 const versionChip = document.getElementById("versionChip");
@@ -17,6 +19,13 @@ const outboxStore = {
   get: (key) => chrome.storage.local.get(key),
   set: (values) => chrome.storage.local.set(values),
 };
+
+const readConfig = () =>
+  chrome.storage.local.get({ endpoint: DEFAULT_ENDPOINT, token: "" });
+
+const openOptions = () => chrome.runtime.openOptionsPage();
+openSettingsBtn.addEventListener("click", openOptions);
+bannerSettings.addEventListener("click", openOptions);
 
 // Bekleyen kaydı çipte göster; sürüm çipi yerini ona bırakır (tek satır korunur).
 async function refreshPending() {
@@ -37,45 +46,60 @@ async function flushBacklog() {
   }
 }
 
-// Load stored settings
-chrome.storage.local.get(
-  { endpoint: DEFAULT_ENDPOINT, token: "" },
-  (cfg) => {
-    endpointEl.value = cfg.endpoint;
-    tokenEl.value = cfg.token;
-    checkServerConnection(cfg.endpoint);
-    // Açılışta bekleyeni dene: uygulama kapalıysa kuyruk yerinde kalır.
-    void refreshPending().then(async (before) => {
-      if (before === 0) return before;
-      const res = await flushBacklog();
-      await refreshPending();
-      if (res && res.state === "sent") {
-        statusEl.dataset.state = "ok";
-        statusText.textContent = `Bekleyen ${res.sent} kayıt JointVault'a aktarıldı.`;
-      } else if (res && res.state === "unauthorized") {
-        statusEl.dataset.state = "error";
-        statusText.textContent =
-          "Eşleşme anahtarı geçersiz: bekleyen kayıtlar aktarılamadı. Ayarlar bölümünden anahtarı güncelle.";
-      }
-      return before;
-    });
+/**
+ * İzin bekleyen özellikleri tek satırda söyle. Sessiz kırılma yok: kapalı
+ * özellik "kapalı" der, açık ama izinsiz özellik "izin gerekli" der.
+ */
+async function refreshPermissionBanner() {
+  const cfg = await chrome.storage.local.get({
+    capture: null,
+    menus: null,
+    sniff: null,
+    extPermissionsNotice: false,
+  });
+  const needing = [];
+  if (cfg.capture && cfg.capture.enabled === true && !(await featureGranted("capture"))) {
+    needing.push("indirme devralma");
   }
-);
+  if (cfg.menus && cfg.menus.enabled === true && !(await featureGranted("menus"))) {
+    needing.push("sağ tık menüleri");
+  }
+  if (cfg.sniff && cfg.sniff.enabled === true && !(await featureGranted("sniff"))) {
+    needing.push("kaynak koklama");
+  }
 
-endpointEl.addEventListener("change", () => {
-  const ep = endpointEl.value.trim() || DEFAULT_ENDPOINT;
-  chrome.storage.local.set({ endpoint: ep });
-  checkServerConnection(ep);
-});
-
-tokenEl.addEventListener("change", () => {
-  chrome.storage.local.set({ token: tokenEl.value.trim() });
-});
-
-// Check if chrome.cookies permission is loaded (Chrome 127+ requires extension reload when manifest changes)
-if (!chrome.cookies && permBanner) {
-  permBanner.style.display = "flex";
+  let text = "";
+  if (needing.length > 0) {
+    text = `İzin bekleyen özellikler: ${needing.join(", ")}. Ayarlar'dan izin ver.`;
+  } else if (cfg.extPermissionsNotice) {
+    text =
+      "Eklenti izinleri artık isteğe bağlı. Devralma, koklama ve menüler için Ayarlar'dan izin ver.";
+  }
+  permBanner.hidden = text === "";
+  permBannerText.textContent = text;
 }
+
+// Load stored settings
+void (async () => {
+  const cfg = await readConfig();
+  versionChip.textContent = "v" + chrome.runtime.getManifest().version;
+  await checkServerConnection(cfg.endpoint);
+  await refreshPermissionBanner();
+
+  // Açılışta bekleyeni dene: uygulama kapalıysa kuyruk yerinde kalır.
+  const before = await refreshPending();
+  if (before === 0) return;
+  const res = await flushBacklog();
+  await refreshPending();
+  if (res && res.state === "sent") {
+    statusEl.dataset.state = "ok";
+    statusText.textContent = `Bekleyen ${res.sent} kayıt JointVault'a aktarıldı.`;
+  } else if (res && res.state === "unauthorized") {
+    statusEl.dataset.state = "error";
+    statusText.textContent =
+      "Eşleşme anahtarı geçersiz: bekleyen kayıtlar aktarılamadı. Ayarlar'dan anahtarı güncelle.";
+  }
+})();
 
 // Ping JointVault desktop bridge
 async function checkServerConnection(endpoint) {
@@ -180,7 +204,7 @@ async function checkServerConnection(endpoint) {
     hintEl.textContent = "Bu sayfadaki medya içeriği algılandı. Doğrudan Arşive indirebilirsiniz.";
 
     try {
-      const cfg = await new Promise((res) => chrome.storage.local.get({ endpoint: DEFAULT_ENDPOINT, token: "" }, res));
+      const cfg = await readConfig();
       const base = (cfg.endpoint || DEFAULT_ENDPOINT).replace(/\/collect\/?$/, "/formats");
       const res = await fetch(base + "?url=" + encodeURIComponent(single.url), {
         headers: { Authorization: "Bearer " + cfg.token },
@@ -200,8 +224,9 @@ async function checkServerConnection(endpoint) {
 
   btn.addEventListener("click", async () => {
     if (!single) return;
-    const endpoint = endpointEl.value.trim() || DEFAULT_ENDPOINT;
-    const token = tokenEl.value.trim();
+    const cfg = await readConfig();
+    const endpoint = (cfg.endpoint || DEFAULT_ENDPOINT).trim() || DEFAULT_ENDPOINT;
+    const token = (cfg.token || "").trim();
     btn.disabled = true;
     statusEl.dataset.state = "busy";
     statusText.textContent = "İçerik Arşive aktarılıyor…";
@@ -241,9 +266,9 @@ async function checkServerConnection(endpoint) {
 // Topla butonu (DOM Scraper)
 document.getElementById("collect").addEventListener("click", async () => {
   const btn = document.getElementById("collect");
-  const endpoint = endpointEl.value.trim() || DEFAULT_ENDPOINT;
-  const token = tokenEl.value.trim();
-  chrome.storage.local.set({ endpoint, token });
+  const cfg = await readConfig();
+  const endpoint = (cfg.endpoint || DEFAULT_ENDPOINT).trim() || DEFAULT_ENDPOINT;
+  const token = (cfg.token || "").trim();
   btn.disabled = true;
   statusEl.dataset.state = "busy";
   statusText.textContent = "Sayfa taranıyor ve kaydırılıyor… (Pencereyi açık tutun)";
@@ -325,107 +350,6 @@ document.getElementById("collect").addEventListener("click", async () => {
     btn.disabled = false;
   }
 });
-
-// Tarayıcıdan devralma: anahtar + uzantı listesi (IDM'in "File Types" ayarı).
-(() => {
-  const toggleEl = document.getElementById("capture-toggle");
-  const extEl = document.getElementById("capture-ext");
-  const badgeEl = document.getElementById("captureBadge");
-  const lastEl = document.getElementById("captureLast");
-  if (!toggleEl || !extEl) return;
-
-  // Liste boş bırakılırsa arka plan varsayılan listeyi kullanır; burada
-  // varsayılanlar TEKRAR EDİLMEZ (tek gerçek arka plandadır).
-  const readStored = () =>
-    new Promise((res) => chrome.storage.local.get({ capture: null, lastCapture: null }, res));
-
-  const paintBadge = () => {
-    const on = toggleEl.checked;
-    if (badgeEl) {
-      badgeEl.textContent = on ? "Açık" : "Kapalı";
-      if (on) badgeEl.dataset.tone = "local";
-      else delete badgeEl.dataset.tone;
-    }
-  };
-
-  const paintLast = (last) => {
-    if (!lastEl) return;
-    if (!last) {
-      lastEl.textContent = "Son devralınan: —";
-      return;
-    }
-    const when = new Date(last.at || Date.now()).toLocaleTimeString("tr-TR", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    const state =
-      last.outcome === "ok"
-        ? "devralındı"
-        : last.outcome === "offline"
-          ? "uygulama kapalıydı"
-          : "devredilemedi";
-    lastEl.textContent = `Son devralınan: ${last.filename || last.url} · ${state} · ${when}`;
-  };
-
-  const save = () => {
-    const extensions = extEl.value
-      .split(",")
-      .map((s) => s.trim().replace(/^\./, "").toLowerCase())
-      .filter(Boolean);
-    chrome.storage.local.set({ capture: { enabled: toggleEl.checked, extensions } });
-    paintBadge();
-  };
-
-  void readStored().then((cfg) => {
-    toggleEl.checked = cfg.capture ? cfg.capture.enabled !== false : true;
-    extEl.value =
-      cfg.capture && Array.isArray(cfg.capture.extensions) ? cfg.capture.extensions.join(", ") : "";
-    paintBadge();
-    paintLast(cfg.lastCapture);
-  });
-
-  toggleEl.addEventListener("change", save);
-  extEl.addEventListener("change", save);
-})();
-
-// Sağ tık menüsü ayarları: her öğe ayrı açılıp kapatılabilir.
-(() => {
-  const badgeEl = document.getElementById("menuBadge");
-  const cardEl = document.getElementById("menuCard");
-  if (!cardEl) return;
-
-  // Varsayılanlar arka plandadır (tek gerçek orada); burada yalnız anahtarlar.
-  const KEYS = ["link", "image", "media", "selection", "pageAsk", "pageSilent", "batch"];
-  const inputs = {};
-  for (const key of KEYS) {
-    const el = document.getElementById(`menu-${key}`);
-    if (el) inputs[key] = el;
-  }
-
-  const paint = (menus) => {
-    let on = 0;
-    for (const key of KEYS) {
-      const value = menus[key] !== false;
-      if (inputs[key]) inputs[key].checked = value;
-      if (value) on += 1;
-    }
-    if (badgeEl) badgeEl.textContent = `${on}/${KEYS.length}`;
-  };
-
-  const save = () => {
-    const menus = {};
-    for (const key of KEYS) menus[key] = inputs[key] ? inputs[key].checked : true;
-    chrome.storage.local.set({ menus });
-    paint(menus);
-  };
-
-  for (const key of KEYS) inputs[key]?.addEventListener("change", save);
-
-  void chrome.storage.local
-    .get({ menus: null })
-    .then((cfg) => paint(cfg.menus || {}))
-    .catch(() => paint({}));
-})();
 
 // Sayfadaki kaynaklar (koklama): sekme başına liste, panelin tam hâli.
 (() => {
@@ -536,36 +460,50 @@ document.getElementById("collect").addEventListener("click", async () => {
     allBtn.disabled = false;
   });
 
-  void chrome.tabs
-    .query({ active: true, currentWindow: true })
-    .then(async ([tab]) => {
-      tabId = tab && typeof tab.id === "number" ? tab.id : null;
-      tabUrl = (tab && tab.url) || "";
-      if (tabId === null) return;
-      const res = await chrome.runtime
-        .sendMessage({ type: "jv-resources", tabId })
-        .catch(() => null);
-      items = (res && res.items) || [];
-      render();
-    })
-    .catch(() => {
+  void (async () => {
+    const cfg = await chrome.storage.local.get({ sniff: { enabled: false } });
+    if (!cfg.sniff.enabled || !(await featureGranted("sniff"))) {
       cardEl.hidden = true;
-    });
+      return;
+    }
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    tabId = tab && typeof tab.id === "number" ? tab.id : null;
+    tabUrl = (tab && tab.url) || "";
+    if (tabId === null) return;
+    const res = await chrome.runtime
+      .sendMessage({ type: "jv-resources", tabId })
+      .catch(() => null);
+    items = (res && res.items) || [];
+    render();
+  })().catch(() => {
+    cardEl.hidden = true;
+  });
 })();
 
 // Çerezleri Aktar butonu
 document.getElementById("sync-cookies")?.addEventListener("click", async () => {
   const btn = document.getElementById("sync-cookies");
-  const endpoint = (endpointEl.value.trim() || DEFAULT_ENDPOINT).replace(/\/collect\/?$/, "/cookies");
-  const token = tokenEl.value.trim();
   btn.disabled = true;
+  const granted = await requestFeature("cookies");
+  if (!granted) {
+    btn.disabled = false;
+    statusEl.dataset.state = "error";
+    statusText.textContent =
+      "İzin verilmedi: çerez aktarımı için X/Instagram/YouTube çerez izni gerekli.";
+    return;
+  }
+  const cfg = await readConfig();
+  const endpoint = ((cfg.endpoint || DEFAULT_ENDPOINT).trim() || DEFAULT_ENDPOINT).replace(
+    /\/collect\/?$/,
+    "/cookies",
+  );
+  const token = (cfg.token || "").trim();
   statusEl.dataset.state = "busy";
   statusText.textContent = "Oturum çerezleri ayıklanıyor…";
 
   try {
     if (!chrome.cookies) {
-      if (permBanner) permBanner.style.display = "flex";
-      throw new Error("Yeni izinlerin etkinleşmesi için lütfen chrome://extensions sayfasından JointVault eklentisindeki Yenile butonuna bir kez tıklayın.");
+      throw new Error("Çerez API'si yüklenemedi; eklentiyi yeniden yükleyin.");
     }
 
     const targets = [

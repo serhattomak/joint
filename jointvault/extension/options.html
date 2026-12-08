@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <title>JointVault Collector · Ayarlar</title>
+  <link rel="stylesheet" href="ui.css" />
+  <style>
+    /* Popup 380px'e kilitli; ayarlar tam sayfa ve tek sütun. */
+    html, body {
+      width: auto;
+      min-width: 0;
+      max-width: none;
+    }
+
+    .content {
+      width: min(720px, calc(100% - 32px));
+      margin: 0 auto;
+      padding: 20px 0 48px;
+    }
+
+    .page-head {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .page-title {
+      font-size: 0.9375rem;
+      font-weight: 500;
+      color: var(--color-muted-foreground);
+    }
+
+    .card-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .card-actions .btn {
+      width: auto;
+    }
+
+    #optionsStatus {
+      min-height: 1.2em;
+      padding: 0 2px;
+    }
+
+    #optionsStatus[data-tone="error"] { color: var(--color-state-error); }
+    #optionsStatus[data-tone="ok"] { color: var(--color-state-acquired); }
+  </style>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="192 176 640 640" aria-hidden="true">
+        <g fill="currentColor" opacity=".45">
+          <g transform="rotate(-10 391 400)"><rect x="296" y="262" width="190" height="300" rx="24"/></g>
+          <g transform="rotate(9 655 400)"><rect x="560" y="264" width="190" height="300" rx="24"/></g>
+        </g>
+        <rect x="412" y="216" width="200" height="340" rx="24" fill="var(--color-primary)"/>
+        <rect x="252" y="458" width="520" height="22" rx="11" fill="currentColor" opacity=".45"/>
+        <rect x="232" y="480" width="560" height="296" rx="44" fill="currentColor"/>
+      </svg>
+      <h1 class="brand-title">JointVault</h1>
+      <span class="page-title">Eklenti ayarları</span>
+    </div>
+    <span class="version-chip" id="versionChip" data-num>v—</span>
+  </header>
+
+  <main class="content">
+    <section class="card dl-card" id="connectionCard">
+      <div class="dl-header">
+        <span class="dl-title">Bağlantı &amp; eşleşme</span>
+        <span class="dl-badge" id="connectionBadge" data-tone="local">Kaydedildi</span>
+      </div>
+      <div class="field">
+        <label for="endpoint">Köprü adresi</label>
+        <input id="endpoint" type="text" placeholder="http://127.0.0.1:48120/collect" />
+      </div>
+      <div class="field">
+        <label for="token">Eşleşme anahtarı (token)</label>
+        <input id="token" type="password" placeholder="JointVault → Ayarlar → Eklenti anahtarı" />
+      </div>
+      <p class="hint">
+        Anahtar yalnız bu bilgisayarda, eklentinin yerel deposunda tutulur. Köprü adresi
+        varsayılan olarak yerel JointVault uygulamasıdır.
+      </p>
+    </section>
+
+    <section class="card dl-card" id="captureCard">
+      <div class="dl-header">
+        <span class="dl-title">Tarayıcıdan devral</span>
+        <span class="dl-badge" id="captureBadge">Kapalı</span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="capture-enabled" />
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-label">Tüm sitelerde indirmeleri JointVault devralsın</span>
+      </label>
+      <div class="field">
+        <label for="capture-ext">Devralınacak uzantılar</label>
+        <input id="capture-ext" type="text" placeholder="boş = varsayılan liste (zip, rar, exe, pdf, mp4, mp3 …)" />
+      </div>
+      <p class="hint">
+        Bu anahtar tek başına <strong>tüm sitelere erişim</strong> izni ister: tarayıcının
+        başlattığı indirmeyi devralmak ve oturum gerektiren dosyaların çerezlerini taşımak
+        için gereklidir. İzin verilmezse devralma çalışmaz; uygulama kapalıysa tarayıcı
+        indirmesine hiç dokunulmaz.
+      </p>
+      <div class="card-actions">
+        <button class="btn btn-outline btn-compact" id="capture-permission" type="button" hidden>
+          İzin ver
+        </button>
+        <span class="hint" id="captureLast">Son devralınan: —</span>
+      </div>
+    </section>
+
+    <section class="card dl-card" id="menusCard">
+      <div class="dl-header">
+        <span class="dl-title">Sağ tık menüleri</span>
+        <span class="dl-badge" id="menusBadge">Kapalı</span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="menus-enabled" />
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-label">Sağ tık menülerini göster</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="menu-link" />
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-label">Bağlantıyı indir</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="menu-image" />
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-label">Fotoğrafı indir</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="menu-media" />
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-label">Videoyu / sesi indir</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="menu-selection" />
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-label">Seçili bağlantıyı indir</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="menu-pageAsk" />
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-label">İçeriği indir (kalite seç)</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="menu-pageSilent" />
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-label">Sormadan indir</span>
+      </label>
+      <label class="switch">
+        <input type="checkbox" id="menu-batch" />
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-label">Sayfadaki tüm kaynakları devral</span>
+      </label>
+      <p class="hint">
+        X, YouTube ve Instagram sayfalarında <strong>içeriği indir</strong> öğeleri; kaynak
+        bulunan sayfalarda <strong>tüm kaynakları devral</strong> görünür. Kapatılan öğe sağ tık
+        menüsünde hiç çıkmaz. Menüler için bu sitelere erişim izni istenir.
+      </p>
+      <div class="card-actions">
+        <button class="btn btn-outline btn-compact" id="menus-permission" type="button" hidden>
+          İzin ver
+        </button>
+      </div>
+    </section>
+
+    <section class="card dl-card" id="sniffCard">
+      <div class="dl-header">
+        <span class="dl-title">Sayfa kaynağı koklama</span>
+        <span class="dl-badge" id="sniffBadge">Kapalı</span>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="sniff-enabled" />
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-label">Sayfadaki medya ve arşiv kaynaklarını bul</span>
+      </label>
+      <p class="hint">
+        Tüm sitelerde ağ yanıtlarının başlıklarını okur; yalnız indirilebilir medya, belge ve
+        arşivleri listeler (512 KB altı ve HLS/DASH parçaları elenir). Bu özellik
+        <strong>tüm sitelere erişim</strong> izni ister.
+      </p>
+      <div class="card-actions">
+        <button class="btn btn-outline btn-compact" id="sniff-permission" type="button" hidden>
+          İzin ver
+        </button>
+      </div>
+    </section>
+
+    <section class="card dl-card" id="aboutCard">
+      <div class="dl-header">
+        <span class="dl-title">Hakkında</span>
+        <span class="dl-badge" id="aboutBadge" data-num>v—</span>
+      </div>
+      <p class="hint">
+        JointVault Collector, X/Instagram/YouTube listelerini ve tarayıcı indirmelerini yerel
+        JointVault uygulamasına aktarır. Uzak sunucu yoktur; veri toplanmaz. İzinler yalnız
+        ilgili özelliği açtığında istenir.
+      </p>
+      <p class="hint" id="permissionSummary"></p>
+    </section>
+
+    <p class="hint" id="optionsStatus" role="status"></p>
+  </main>
+
+  <script type="module" src="options.js"></script>
+</body>
+</html>
