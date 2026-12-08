@@ -304,6 +304,10 @@ function Harness() {
                     onOptionsChange={(patch) =>
                       setOptions((previous) => ({ ...previous, ...patch }))
                     }
+                    onApplyPreset={(nextTarget, nextOptions) => {
+                      setTarget(nextTarget);
+                      setOptions(nextOptions);
+                    }}
                     onPickOutputDir={() => setOutputDir('C:\\Arşiv\\Dönüşüm')}
                     onClearOutputDir={() => setOutputDir(null)}
                     onRun={() => setRunning(true)}

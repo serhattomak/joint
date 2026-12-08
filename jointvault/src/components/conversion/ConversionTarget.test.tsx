@@ -16,6 +16,7 @@ const props = {
   overallPercent: 0,
   onTargetChange: noop,
   onOptionsChange: noop,
+  onApplyPreset: noop,
   onPickOutputDir: noop,
   onClearOutputDir: noop,
   onRun: noop,

@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Select, type SelectOption } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { ChoiceTile } from '@/components/conversion/ChoiceTile';
+import { ConversionPresets } from '@/components/conversion/ConversionPresets';
 import { ConversionRunBar } from '@/components/conversion/ConversionRunBar';
 import {
   FAMILY_LABEL,
@@ -112,6 +113,7 @@ interface ConversionTargetProps {
   overallPercent: number;
   onTargetChange: (target: string) => void;
   onOptionsChange: (patch: Partial<ConversionOptions>) => void;
+  onApplyPreset: (target: string, options: ConversionOptions) => void;
   onPickOutputDir: () => void;
   onClearOutputDir: () => void;
   onRun: () => void;
@@ -129,6 +131,7 @@ export function ConversionTarget({
   overallPercent,
   onTargetChange,
   onOptionsChange,
+  onApplyPreset,
   onPickOutputDir,
   onClearOutputDir,
   onRun,
@@ -286,6 +289,13 @@ export function ConversionTarget({
       </header>
 
       <div className="flex flex-col gap-3 p-3">
+        <ConversionPresets
+          target={target}
+          options={options}
+          allowedTargets={targets.map((candidate) => candidate.id)}
+          disabled={running}
+          onApply={onApplyPreset}
+        />
         <div
           role="group"
           aria-label="Hedef biçim"

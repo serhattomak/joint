@@ -700,6 +700,10 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
                 onOptionsChange={(patch) =>
                   setOptions((previous) => ({ ...previous, ...patch }))
                 }
+                onApplyPreset={(nextTarget, nextOptions) => {
+                  setTarget(nextTarget);
+                  setOptions(nextOptions);
+                }}
                 onPickOutputDir={() => void pickOutputDir()}
                 onClearOutputDir={clearOutputDir}
                 onRun={startRun}
