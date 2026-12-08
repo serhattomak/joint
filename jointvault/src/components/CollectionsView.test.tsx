@@ -131,6 +131,7 @@ describe('CollectionsView — kapak, sıra ve akıllı koleksiyon', () => {
     const toolbar = document.body.querySelector<HTMLElement>('[data-testid="collections-toolbar"]');
     expect(toolbar).not.toBeNull();
     expect(toolbar?.className).toContain('md:flex-row');
+    expect(toolbar?.className).toContain('md:flex-wrap');
     expect(toolbar?.className).not.toContain('sm:flex-row');
 
     const tabs = document.body.querySelector<HTMLElement>('[data-testid="collections-tabs"]');
