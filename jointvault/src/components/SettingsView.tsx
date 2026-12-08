@@ -5,6 +5,7 @@ import {
   Database,
   Download,
   Eye,
+  Info,
   Mic,
   PackageCheck,
   Plug,
@@ -15,6 +16,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { ComponentsSection } from '@/components/ComponentsSection';
 import { DiagnosticsPanel } from '@/components/DiagnosticsPanel';
+import { AboutSettingsTab } from './settings/AboutSettingsTab';
 import { AiSettingsTab } from './settings/AiSettingsTab';
 import { BackupSettingsTab } from './settings/BackupSettingsTab';
 import { DownloadsSettingsTab } from './settings/DownloadsSettingsTab';
@@ -32,7 +34,8 @@ export type SettingsTab =
   | 'diagnostics'
   | 'extension'
   | 'backup'
-  | 'components';
+  | 'components'
+  | 'about';
 
 export interface SettingsViewProps {
   pageSize: number;
@@ -101,6 +104,12 @@ export function SettingsView(props: SettingsViewProps) {
       label: 'Yedekleme',
       icon: <Database className="size-4" />,
       desc: 'Arşiv veritabanını JSON olarak dışa aktar veya geri yükle',
+    },
+    {
+      id: 'about',
+      label: 'Hakkında',
+      icon: <Info className="size-4" />,
+      desc: 'Sürüm, güncelleme, veri yolları ve tanılama',
     },
   ];
 
@@ -204,6 +213,7 @@ export function SettingsView(props: SettingsViewProps) {
             {tab === 'extension' && <ExtensionSettingsTab />}
             {tab === 'components' && <ComponentsSection />}
             {tab === 'backup' && <BackupSettingsTab />}
+            {tab === 'about' && <AboutSettingsTab />}
           </div>
         </div>
       </div>
