@@ -5,7 +5,7 @@ diskinde kalır.
 
 ## İndir ve kur
 
-1. **`JointVault_1.1.3_x64-setup.exe`** dosyasını indir ve çalıştır.
+1. **`JointVault_1.5.0_x64-setup.exe`** dosyasını indir ve çalıştır.
 2. Windows **"Windows korumalı PC'niz"** (SmartScreen) uyarısı verir. Bu beklenen bir durumdur:
    uygulama kod imzalı değil. **Ek bilgi → Yine de çalıştır** ile devam et.
 3. Kurulum **bu kullanıcı için** yapılır (yönetici izni istemez). Varsayılan konum:
@@ -13,8 +13,9 @@ diskinde kalır.
 4. Kurulum sırasında WebView2 gerekir. Windows 10 (1803+) ve Windows 11'de hazır gelir;
    gelmiyorsa kurulum onu internetten indirir.
 
-Alternatif olarak **`JointVault_1.1.3_x64_en-US.msi`** (yönetici kurulumu) veya
-**`JointVault_1.1.3_portable.zip`** (kurulum gerektirmez, klasörden çalışır) kullanılabilir.
+Alternatif olarak **`JointVault_1.5.0_x64_en-US.msi`** (yönetici kurulumu) kullanılabilir.
+Taşınabilir ZIP paketi **yoktur**; Tauri'nin Windows hedefi değildir ve ayrı bir paketleme
+hattı gerektirir (karar: `docs/guncelleme.md`).
 
 ## İlk açılış
 
@@ -66,9 +67,23 @@ ve tüm kayıtları JSON olarak dışa aktarma vardır.
 
 Kaldırma **arşivini silmez**: veritabanı, yedekler ve indirdiğin medya olduğu yerde kalır. Her
 şeyi silmek istersen yukarıdaki tabloda yazan klasörleri ve `İndirilenler\JointVault`'u elle sil.
-Taşınabilir sürümde klasörü silmek yeterlidir; geriye yalnızca `%APPDATA%\com.joint.vault` kalır.
+
+## Güncelleme
+
+**Ayarlar → Hakkında** sürümü, veri/veritabanı/yedek/indirme yollarını ve GitHub bağlantılarını
+gösterir. **Güncellemeyi denetle** düğmesi GitHub Releases'teki son etiketi uygulama sürümüyle
+karşılaştırır:
+
+- Yeni sürüm varsa sürüm notları ve GitHub bağlantısı görünür. İndirme ve kurulum sende:
+  yeni kurulum dosyasını indirip çalıştırırsın.
+- Ağ/API hatasında "Sürüm kontrol edilemedi" yazar; **Yeniden dene** ile tekrar denenir.
+- **Otomatik kurulum yoktur.** İmza anahtarıyla imzalı otomatik güncellemeyi açmak
+  istersen adımlar `docs/guncelleme.md` içinde yazılıdır.
+
+Hakkında sekmesindeki **Tanılama raporunu kopyala** sürüm, yollar ve bileşen durumlarını panoya
+yazar; sorun bildirirken bunu ekleyebilirsin.
 
 ## Sürüm
 
-Bu sürüm **1.1.3**. Sürümün tek kaynağı `jointvault/package.json`'dır; kurulum dosyası adı,
+Bu sürüm **1.5.0**. Sürümün tek kaynağı `jointvault/package.json`'dır; kurulum dosyası adı,
 uygulama ve `Cargo.toml` ondan senkronlanır (`node dev/set-version.mjs <sürüm>`).

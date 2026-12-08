@@ -555,6 +555,29 @@ yeniden gündeme getirirken dar içerik sütununun okunurluğu test edilir.
   pano listesinin** dilidir, ana rayın değil.
 - **Mobile:** `md` altında ray yatay kaydırılabilir şeride iner (`SidebarStrip`).
 
+### Ayarlar → Hakkında ve kabuk eylemleri (bağlayıcı)
+
+- **Hakkında ayrı pencere değildir.** Ayarlar'ın onuncu sekmesidir; `settings-card` +
+  `SettingRow` sözlüğü aynen geçerlidir. Yeni bir pencere veya modal açılmaz.
+- **Sürüm** mono `data-num` taşır. Kaynak deposu ve sürüm notları iki sessiz dış bağlantıdır;
+  ikon `ExternalLink`, sistem tarayıcısında açılır.
+- **Yollar** dört satırdır (veri, veritabanı, yedekler, indirmeler): mono `text-micro`,
+  `truncate` + `title`. Uzun yol satırı büyütmez, sağdaki kontrolü kaydırmaz.
+- **Güncelleme dört durum gösterir:** güncel · yeni sürüm · yayın yok · kontrol edilemedi.
+  Yeni sürümde sürüm notları kaydırmalı bir kutuda ve GitHub bağlantısı durur; "otomatik
+  kurulum yapılmaz" cümlesi açıkça yazılır. Hatada **Yeniden dene** düğmesi kalır. Hiçbir
+  metin "imzalı güncelleme" iddiası taşımaz.
+- **Tanılama raporunu kopyala** tek düğmedir; sonucu (başarı/hata) tek satırda söyler.
+- **Varsayılana dön** `ConfirmDialog` ister (yıkıcı ton). Yalnız `jv-*` ve
+  `jointvault-theme` anahtarlarını siler; arşiv, veritabanı, yedekler ve indirilen dosyalar
+  dokunulmaz. Onaydan sonra sayfa yenilenir.
+- **Tepsi menüsü sırası:** Göster · Panodan Kaydet · İndirmeleri Duraklat · Çıkış.
+  Hızlı eylemler yeni hat kurmaz: pano için `lib/clipboard-save.ts`, duraklatma için P0-4
+  `paused` hattı çağrılır. Sonuç tek `Notice` ile söylenir.
+- **Pencere durumu:** boyut, konum ve maximize kalıcıdır; **görünürlük geri yüklenmez**
+  (`StateFlags::VISIBLE` kapalı). Böylece `--autostart` ile gizli başlayan pencere sonraki
+  açılışta kendiliğinden görünmez. Varsayılan pencere 1280×800'dür.
+
 ### Kapsam sekmeleri & Filtre paneli
 Yukarıdaki iki bölüm (`## Kapsam sekmeleri`, `## Filtre paneli`) bu sözlüğün parçasıdır.
 
