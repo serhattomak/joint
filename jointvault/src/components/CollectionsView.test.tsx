@@ -6,6 +6,8 @@ import {
   listCollectionsWithCounts,
   listSmartCollections,
   moveCollection,
+  removeSmartCollection,
+  updateSmartCollectionName,
 } from '@/lib/db/client';
 import { CollectionsView } from './CollectionsView';
 
@@ -95,6 +97,8 @@ beforeEach(() => {
   vi.mocked(moveCollection).mockClear();
   vi.mocked(listSmartCollections).mockClear();
   vi.mocked(listCollectionsWithCounts).mockClear();
+  vi.mocked(updateSmartCollectionName).mockClear();
+  vi.mocked(removeSmartCollection).mockClear();
 });
 
 afterEach(() => {
@@ -168,5 +172,44 @@ describe('CollectionsView — kapak, sıra ve akıllı koleksiyon', () => {
     expect(onSelectSmart).toHaveBeenCalledWith(
       expect.objectContaining({ id: 's1', name: 'Favori YouTube' }),
     );
+  });
+
+  it('akıllı kayıt yeniden adlandırılır ve silinir', async () => {
+    await mount();
+    const tab = buttonByText('Akıllı');
+    await act(async () => {
+      tab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const rows = Array.from(document.body.querySelectorAll('[data-smart-row]'));
+    const goodRow = rows.find((row) => row.textContent?.includes('Favori YouTube'));
+    const rename = goodRow?.querySelector<HTMLButtonElement>('[title="Yeniden Adlandır"]');
+    await act(async () => {
+      rename?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const editInput = goodRow?.querySelector<HTMLInputElement>('input');
+    expect(editInput).not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.bind(editInput);
+    await act(async () => {
+      setter?.('Yeni ad');
+      editInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      editInput?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(vi.mocked(updateSmartCollectionName).mock.calls).toEqual([['s1', 'Yeni ad']]);
+
+    const badRow = Array.from(document.body.querySelectorAll('[data-smart-row]')).find((row) =>
+      row.textContent?.includes('Bozuk kayıt'),
+    );
+    const remove = badRow?.querySelector<HTMLButtonElement>('[title="Sil"]');
+    await act(async () => {
+      remove?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const confirm = buttonByText('Sil');
+    await act(async () => {
+      confirm?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(vi.mocked(removeSmartCollection).mock.calls).toEqual([['s2']]);
   });
 });
