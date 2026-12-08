@@ -310,22 +310,27 @@ function App() {
   };
   const openMerge = (): void => {
     openRoute('toolbox');
+    setToolPrefill(null);
     setToolboxTool('merge');
   };
   const openSilence = (): void => {
     openRoute('toolbox');
+    setToolPrefill(null);
     setToolboxTool('silence');
   };
   const openGif = (): void => {
     openRoute('toolbox');
+    setToolPrefill(null);
     setToolboxTool('gif');
   };
   const openSubtitle = (): void => {
     openRoute('toolbox');
+    setToolPrefill(null);
     setToolboxTool('subtitle');
   };
   const openDuplicates = (): void => {
     openRoute('toolbox');
+    setToolPrefill(null);
     setToolboxTool('duplicates');
   };
   const openStats = (): void => openRoute('stats');
