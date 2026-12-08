@@ -46,6 +46,7 @@ describe('oynatma konumu', () => {
     expect(resolveStartTime(94, 100)).toBe(94);
     expect(resolveStartTime(96, 100)).toBe(0);
     expect(resolveStartTime(42, 100, 50)).toBe(50);
+    expect(resolveStartTime(70, 100, 12)).toBe(70);
     expect(resolveStartTime(null, 100, 12)).toBe(12);
     expect(resolveStartTime(42, 0)).toBe(42);
   });

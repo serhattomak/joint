@@ -56,8 +56,10 @@ export function clearPlaybackPosition(
 
 /**
  * Açılışta nereden devam edileceğini söyler.
- * Açık bir `initialTime` (ör. gömülü oynatıcıdan sinema moduna geçiş) daha
- * tazedir ve kayıtlı konumu ezer. Son %5'te kalan kayıt baştan başlar.
+ * Açık bir `initialTime` (ör. gömülü oynatıcıdan sinema moduna geçiş) ile
+ * kayıtlı konumdan **daha ileri olanı** seçilir: sinema kapanırken yazılan
+ * konum, arkada duraklamış gömülü oynatıcının eski saniyesini ezmelidir.
+ * Son %5'te kalan kayıt baştan başlar.
  */
 export function resolveStartTime(
   stored: number | null,
@@ -66,7 +68,10 @@ export function resolveStartTime(
 ): number {
   const explicit = Number.isFinite(initialTime) && initialTime > 0 ? initialTime : null;
   const resumed = stored !== null && Number.isFinite(stored) && stored > 0 ? stored : null;
-  const candidate = explicit ?? resumed;
+  const candidate =
+    explicit !== null && resumed !== null
+      ? Math.max(explicit, resumed)
+      : (explicit ?? resumed);
   if (candidate === null) return 0;
   if (Number.isFinite(duration) && duration > 0 && candidate >= duration * 0.95) {
     return 0;

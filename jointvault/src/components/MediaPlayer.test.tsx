@@ -4,9 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MediaPlayer } from './MediaPlayer';
 
+const subtitleMock = vi.hoisted(() => ({ srt: null as string | null }));
+
 vi.mock('@tauri-apps/api/core', () => ({
   convertFileSrc: (path: string) => path,
   invoke: vi.fn(async () => {
+    if (subtitleMock.srt) return subtitleMock.srt;
     throw new Error('altyazı yok');
   }),
 }));
@@ -28,14 +31,28 @@ const flush = async (): Promise<void> => {
   }
 };
 
-beforeEach(async () => {
-  container = document.createElement('div');
-  document.body.appendChild(container);
-  root = createRoot(container);
+const mount = async (): Promise<void> => {
   await act(async () => {
     root.render(<MediaPlayer src="C:\\v\\klip.mp4" itemId="i-1" />);
   });
   await flush();
+};
+
+const remount = async (): Promise<void> => {
+  act(() => root.unmount());
+  container.remove();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await mount();
+};
+
+beforeEach(async () => {
+  subtitleMock.srt = null;
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await mount();
 });
 
 afterEach(() => {
@@ -75,5 +92,33 @@ describe('MediaPlayer klavye yardımı', () => {
     await flush();
 
     expect(document.body.textContent ?? '').not.toContain('Klavye Kısayolları');
+  });
+});
+
+describe('MediaPlayer altyazı izi', () => {
+  it('SRT varsa Türkçe track ve aç/kapat kontrolü çizer', async () => {
+    subtitleMock.srt = '1\n00:00:01,000 --> 00:00:02,000\nMerhaba\n';
+    await remount();
+
+    const track = document.body.querySelector('track');
+    expect(track).not.toBeNull();
+    expect(track?.getAttribute('kind')).toBe('subtitles');
+    expect(track?.getAttribute('srclang')).toBe('tr');
+    expect(track?.getAttribute('label')).toBe('Türkçe');
+    expect(track?.getAttribute('src')?.startsWith('blob:')).toBe(true);
+
+    const button = document.body.querySelector<HTMLButtonElement>('[aria-label="Altyazı: Türkçe"]');
+    expect(button).not.toBeNull();
+    expect(button?.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => {
+      button?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(button?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('SRT metni cue içermiyorsa kontrol çizmez', async () => {
+    subtitleMock.srt = 'boş dosya';
+    await remount();
+    expect(document.body.querySelector('[aria-label="Altyazı: Türkçe"]')).toBeNull();
   });
 });

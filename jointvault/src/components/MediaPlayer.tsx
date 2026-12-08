@@ -318,6 +318,7 @@ export function MediaPlayer({
     const v = videoRef.current;
     if (!v) return;
     v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + delta));
+    timeRef.current = v.currentTime;
     resetHideTimer();
   }, [resetHideTimer]);
 
@@ -411,6 +412,7 @@ export function MediaPlayer({
     const nextTime = pct * duration;
     if (videoRef.current) {
       videoRef.current.currentTime = nextTime;
+      timeRef.current = nextTime;
       setCurrentTime(nextTime);
     }
     resetHideTimer();
