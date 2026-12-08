@@ -531,6 +531,8 @@ pub async fn embed_subtitle(
     .collect();
 
     let ctx = JobCtx::begin(&app, state.inner(), &job_id)?;
+    // Deterministik çıktı: temizlik yalnız bu işin oluşturduğu dosyayı siler.
+    let output_existed = std::path::Path::new(&output).exists();
 
     let result = async {
         // Tekli kuyruk: indirme/dönüştürme/whisper ile aynı disiplin.
@@ -603,7 +605,7 @@ pub async fn embed_subtitle(
     .await;
 
     ctx.finish();
-    if result.is_err() {
+    if result.is_err() && !output_existed {
         let _ = std::fs::remove_file(&output);
     }
     result.map(|()| "done".to_string())
@@ -724,6 +726,7 @@ pub async fn extract_subtitle(
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
     let ctx = JobCtx::begin(&app, state.inner(), &job_id)?;
+    let output_existed = std::path::Path::new(&output).exists();
     let _guard = crate::download::QUEUE.lock().await;
     if ctx.is_cancelled() {
         ctx.finish();
@@ -731,7 +734,7 @@ pub async fn extract_subtitle(
     }
     let result = run_extract_subtitle(&app, &video, &output, stream_index, &job_id, Some(&ctx)).await;
     ctx.finish();
-    if result.is_err() {
+    if result.is_err() && !output_existed {
         let _ = std::fs::remove_file(&output);
     }
     result?;

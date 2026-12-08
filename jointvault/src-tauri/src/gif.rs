@@ -188,6 +188,8 @@ pub async fn make_gif(
     let fps = (get_num(&payload, "fps")? as i64).clamp(5, 20);
 
     let ctx = JobCtx::begin(&app, state.inner(), &job_id)?;
+    // Deterministik çıktı: temizlik yalnız bu işin oluşturduğu dosyayı siler.
+    let output_existed = std::path::Path::new(&output).exists();
 
     let result = async {
         // Sequential discipline shared with downloads/converts/merges/silence: one ffmpeg at a time.
@@ -310,7 +312,7 @@ pub async fn make_gif(
     .await;
 
     ctx.finish();
-    if result.is_err() {
+    if result.is_err() && !output_existed {
         let _ = std::fs::remove_file(&output);
     }
     result.map(|()| "done".to_string())

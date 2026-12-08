@@ -160,6 +160,8 @@ pub async fn trim_silence(
         .unwrap_or(false);
 
     let ctx = JobCtx::begin(&app, state.inner(), &job_id)?;
+    // Deterministik çıktı: temizlik yalnız bu işin oluşturduğu dosyayı siler.
+    let output_existed = std::path::Path::new(&output).exists();
 
     let result = async {
         // Sequential discipline shared with downloads/converts/merges: one ffmpeg at a time (iki pass da kilit altında).
@@ -322,7 +324,7 @@ pub async fn trim_silence(
     .await;
 
     ctx.finish();
-    if result.is_err() {
+    if result.is_err() && !output_existed {
         let _ = std::fs::remove_file(&output);
     }
     result.map(|()| "done".to_string())

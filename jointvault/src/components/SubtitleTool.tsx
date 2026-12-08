@@ -393,6 +393,14 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
       return;
     }
     setPercent(100);
+    await recordJob(selected.inputPath, {
+      kind: 'embed',
+      target: 'mp4',
+      outputs: [output],
+      settings: { srt_path: srtPath },
+      status: 'done',
+      startedAt,
+    });
     // A14: gömülü çıktı vault'a bağlanır.
     if (selected.itemId) {
       try {
@@ -403,14 +411,6 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
         return;
       }
     }
-    await recordJob(selected.inputPath, {
-      kind: 'embed',
-      target: 'mp4',
-      outputs: [output],
-      settings: { srt_path: srtPath },
-      status: 'done',
-      startedAt,
-    });
     setOutputs((prev) => [{ label: basenameOf(output), path: output, kind: 'gömülü' }, ...prev]);
     setBusy('');
     onDone();

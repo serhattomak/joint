@@ -185,6 +185,9 @@ pub async fn merge_media(
         .to_string();
 
     // İş kaydı kuyruk kilidinden ÖNCE: sırada beklerken gelen iptal de işaretlenir.
+    // Çıktı yolu deterministiktir; iptal/hata temizliği yalnız BU işin oluşturduğu
+    // dosyayı siler (önceden var olan aynı adlı dosya korunur).
+    let output_existed = std::path::Path::new(&output).exists();
     let ctx = JobCtx::begin(&app, state.inner(), &job_id)?;
 
     let result = async {
@@ -257,7 +260,7 @@ pub async fn merge_media(
     .await;
 
     ctx.finish();
-    if result.is_err() {
+    if result.is_err() && !output_existed {
         // Yarım birleştirme dosyası kalmaz (karar: iptal/hata çıktısı temizlenir).
         let _ = std::fs::remove_file(&output);
     }

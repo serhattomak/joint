@@ -211,16 +211,6 @@ export function MergeTool({ refreshKey, onDone, onClose, prefill }: MergeToolPro
       return;
     }
     setPercent(100);
-    const vaultOwner = queue.find((q) => q.itemId);
-    if (vaultOwner?.itemId) {
-      try {
-        await updateItem(vaultOwner.itemId, { converted_path: output });
-      } catch (e) {
-        setError(typeof e === 'string' ? e : 'Vault kaydı güncellenemedi.');
-        setBusy(false);
-        return;
-      }
-    }
     try {
       await recordConversionJob({
         id: res.jobId,
@@ -236,6 +226,16 @@ export function MergeTool({ refreshKey, onDone, onClose, prefill }: MergeToolPro
       });
     } catch {
       notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
+    }
+    const vaultOwner = queue.find((q) => q.itemId);
+    if (vaultOwner?.itemId) {
+      try {
+        await updateItem(vaultOwner.itemId, { converted_path: output });
+      } catch (e) {
+        setError(typeof e === 'string' ? e : 'Vault kaydı güncellenemedi.');
+        setBusy(false);
+        return;
+      }
     }
     setOutputs((prev) => [{ label: basenameOf(output), path: output }, ...prev]);
     setBusy(false);

@@ -189,15 +189,6 @@ export function SilenceTool({ refreshKey, onDone, onClose, prefill }: SilenceToo
       return;
     }
     setPercent(100);
-    if (!preview && selected.itemId) {
-      try {
-        await updateItem(selected.itemId, { converted_path: output });
-      } catch (e) {
-        setError(typeof e === 'string' ? e : 'Vault kaydı güncellenemedi.');
-        setBusy(false);
-        return;
-      }
-    }
     try {
       await recordConversionJob({
         id: res.jobId,
@@ -213,6 +204,15 @@ export function SilenceTool({ refreshKey, onDone, onClose, prefill }: SilenceToo
       });
     } catch {
       notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
+    }
+    if (!preview && selected.itemId) {
+      try {
+        await updateItem(selected.itemId, { converted_path: output });
+      } catch (e) {
+        setError(typeof e === 'string' ? e : 'Vault kaydı güncellenemedi.');
+        setBusy(false);
+        return;
+      }
     }
     if (preview) setRanPreview(true);
     setOutputs((prev) => [{ label: basenameOf(output), path: output, preview }, ...prev]);

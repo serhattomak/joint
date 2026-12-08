@@ -209,15 +209,6 @@ export function GifTool({ refreshKey, onDone, onClose, prefill }: GifToolProps) 
       return;
     }
     setPercent(100);
-    if (selected.itemId) {
-      try {
-        await updateItem(selected.itemId, { converted_path: output });
-      } catch (e) {
-        setError(typeof e === 'string' ? e : 'Vault kaydı güncellenemedi.');
-        setBusy(false);
-        return;
-      }
-    }
     try {
       await recordConversionJob({
         id: res.jobId,
@@ -233,6 +224,15 @@ export function GifTool({ refreshKey, onDone, onClose, prefill }: GifToolProps) 
       });
     } catch {
       notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
+    }
+    if (selected.itemId) {
+      try {
+        await updateItem(selected.itemId, { converted_path: output });
+      } catch (e) {
+        setError(typeof e === 'string' ? e : 'Vault kaydı güncellenemedi.');
+        setBusy(false);
+        return;
+      }
     }
     setOutputs((prev) => [{ label: basenameOf(output), path: output }, ...prev]);
     setBusy(false);
