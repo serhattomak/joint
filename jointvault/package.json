@@ -31,6 +31,7 @@
     "verify:phone": "node dev/verify-phone.mjs",
     "verify:phone-ui": "node dev/verify-phone-ui.mjs",
     "verify:ai-optin": "node dev/verify-ai-optin.mjs",
+    "verify:extension": "node dev/verify-extension.mjs",
     "version:set": "node dev/set-version.mjs",
     "clean:rust": "cargo sweep --maxsize 10GB src-tauri",
     "package:extension": "node dev/package-extension.mjs",
