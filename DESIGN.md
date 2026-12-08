@@ -348,7 +348,11 @@ Defter, kategori başına okunabilir bir sayfadır: solda kategori ağacı, sağ
 - **Sayfa eylemleri:** Sağ üstte sıralama ve tek `Dışa aktar` menüsü: `Markdown`, `HTML`, `Yazdır`.
   PDF ayrı motor değil, yazdırma penceresinden "PDF olarak kaydet"tir.
 - **Kapsam:** Dışa aktarma 48'lik sayfa değil, seçili kategori düğümünün **tüm alt ağacını**
-  kapsar; 5000 kayıt sınırı vardır, aşılırsa `Notice` "İlk 5000 kayıt dışa aktarıldı." der.
+  kapsar; etkin arama varsa arama süzmesi de uygulanır. 5000 kayıt sınırı vardır, aşılırsa
+  `Notice` "İlk 5000 kayıt dışa aktarıldı." der.
+- **Arama:** Defter içi arama SQL'de (`search_text`, Türkçe katlama) çalışır ve 250 ms
+  debounce'ludur. Sonuç yoksa "kayıt yok" değil **"Bu sayfada eşleşen kayıt yok."** yazılır ve
+  `Aramayı temizle` sunulur; arama seçim/sıralama değişince korunur.
 - **Güvenlik:** HTML çıktısında tüm kullanıcı metni kaçırılır; yalnız `http(s)` görsel gömülür,
   yerel yol dosya adı olarak yazılır. Dosya seçimi Rust tarafındadır (`export_backup`).
 

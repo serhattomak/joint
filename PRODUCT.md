@@ -48,6 +48,10 @@ Rakip bir ürünün dürüstçe kopyalayamayacağı mekanizma: **kaydetme, indir
 - Araçlar: medya dönüştürücü (mp4/mp3/m4a/kırp), zaman çizelgeli kırpma editörü (film şeridi + dalga formu), video birleştirme, sessizlik kırpma, GIF/WebM üretimi, altyazı gömme/çıkarma ve whisper ile otomatik üretim (model lazy indirilir), yinelenen bulucu (URL + dosya hash), istatistikler.
 - Dönüşüm Merkezi: PDF · DOCX · XLSX · PPTX · TXT · Markdown · HTML · PNG/JPG/WebP/TIFF · MP3/M4A/WAV/FLAC/OGG/Opus · MP4/MKV/WebM/MOV/AVI/GIF arasında biçim değiştirir; çoklu kaynak, toplu iş, iptal, ilerleme ve kalıcı geçmiş taşır. PDF araçları (birleştir/ayır/sıkıştır/döndür/görsellerden PDF) aynı ekranın ikinci sekmesindedir. Ofis motoru LibreOffice, PDF motoru PDFium; ikisi de Ayarlar → Bileşenler'den indirilir. PDF→Word/Excel çıktısı metin tabanlıdır, birebir sayfa düzeni vaat etmez.
 - Kabuk: sistem tepsisi (kapatınca arka planda devam / gerçekten çık), Windows açılışında başlatma (çekmecede gizli), tek örnek kilidi, Ctrl+K komut paleti, tema geçişi, karşılama turu + ilk kurulum sihirbazı, tanılama paneli, vault yedekleme/geri yükleme, eklenti eşleşme anahtarı.
+- Defter: kategori başına okunabilir sayfa; özet AI veya elle yazılır (elle yazılan özet AI
+  tarafından ancak onayla değiştirilir); defter içi arama Türkçe katlamalı ve 250 ms
+  debounce'ludur; sayfa Markdown/HTML olarak dışa aktarılır, tarayıcı yazdırmasıyla PDF alınır.
+  Dışa aktarma seçili kategori ağacının tümünü kapsar (5000 kayıt sınırı, aşılırsa uyarı).
 - Dil: arayüzün tamamı Türkçe; `tr-TR` tarih biçimi ve Türkçe onay/uyarı metinleri.
 
 ## Capabilities and Constraints

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { NoticeProvider } from '@/components/ui/notice';
 import { getCategorySummary, listNotebookItems, saveCategorySummary } from '@/lib/db/client';
+import type { NotebookItemRow } from '@/lib/db/client';
 import { summarizeCategory } from '@/lib/ai';
 import { NotebookView } from './NotebookView';
 
@@ -96,6 +97,31 @@ const summarizeMock = vi.mocked(summarizeCategory);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const sampleRow: NotebookItemRow = {
+  id: 'i1',
+  url: 'https://example.com/pizza',
+  title: 'Pizza tarifi',
+  note: 'ince hamur',
+  platform: 'youtube',
+  thumbnail: null,
+  favorite: false,
+  collection_id: null,
+  user_id: null,
+  local_path: null,
+  download_status: 'none',
+  download_error: null,
+  converted_path: null,
+  deleted_at: null,
+  created_at: '2026-12-01T10:00:00.000Z',
+  updated_at: '2026-12-01T10:00:00.000Z',
+  content_text: 'Pizza nasıl yapılır?',
+  content_markdown: null,
+  images_json: null,
+  videos_json: null,
+  author: 'aşçı',
+  published_at: null,
+};
+
 let container: HTMLDivElement;
 let root: Root;
 
@@ -171,32 +197,7 @@ beforeEach(() => {
   invokeMock.mockResolvedValue(null);
   listMock.mockReset();
   listMock.mockImplementation(async () => ({
-    rows: [
-      {
-        id: 'i1',
-        url: 'https://example.com/pizza',
-        title: 'Pizza tarifi',
-        note: 'ince hamur',
-        platform: 'youtube',
-        thumbnail: null,
-        favorite: false,
-        collection_id: null,
-        user_id: null,
-        local_path: null,
-        download_status: 'none',
-        download_error: null,
-        converted_path: null,
-        deleted_at: null,
-        created_at: '2026-12-01T10:00:00.000Z',
-        updated_at: '2026-12-01T10:00:00.000Z',
-        content_text: 'Pizza nasıl yapılır?',
-        content_markdown: null,
-        images_json: null,
-        videos_json: null,
-        author: 'aşçı',
-        published_at: null,
-      },
-    ],
+    rows: [sampleRow],
     total: 1,
   }));
   summaryMock.mockReset();
@@ -274,6 +275,42 @@ describe('Defter — özeti elle düzenleme', () => {
   });
 });
 
+describe('Defter — arama', () => {
+  it('q ile SQL arar, eşleşme yoksa ayrı durum gösterir ve arama seçimde korunur', async () => {
+    listMock.mockImplementation(async (_cat, _limit, _offset, _sort, q = '') =>
+      q === 'pizza' ? { rows: [], total: 0 } : { rows: [sampleRow], total: 1 },
+    );
+
+    await mount();
+    const search = container.querySelector<HTMLInputElement>('input[aria-label="Defterde ara"]');
+    expect(search).not.toBeNull();
+
+    await typeInto(search!, 'pizza');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 320));
+    });
+    await flush();
+
+    expect(listMock).toHaveBeenCalledWith(null, 48, 0, 'new', 'pizza');
+    expect(bodyText()).toContain('Bu sayfada eşleşen kayıt yok.');
+    expect(bodyText()).toContain('Aramayı temizle');
+
+    // Seçim değişince arama korunur.
+    await selectYemek();
+    expect(listMock).toHaveBeenCalledWith('c1', 48, 0, 'new', 'pizza');
+
+    await click(button('Aramayı temizle'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 320));
+    });
+    await flush();
+
+    const last = listMock.mock.calls[listMock.mock.calls.length - 1];
+    expect(last?.[4]).toBe('');
+    expect(bodyText()).toContain('Pizza tarifi');
+  });
+});
+
 describe('Defter — dışa aktarma', () => {
   it('Dışa aktar menüsü Markdown, HTML ve Yazdır sunar; Markdown dosyaya yazılır', async () => {
     await mount();
@@ -324,32 +361,7 @@ describe('Defter — dışa aktarma', () => {
 
   it('5000 kayıt sınırı aşılırsa uyarır', async () => {
     listMock.mockImplementation(async () => ({
-      rows: [
-        {
-          id: 'i1',
-          url: 'https://example.com/pizza',
-          title: 'Pizza tarifi',
-          note: null,
-          platform: 'youtube',
-          thumbnail: null,
-          favorite: false,
-          collection_id: null,
-          user_id: null,
-          local_path: null,
-          download_status: 'none',
-          download_error: null,
-          converted_path: null,
-          deleted_at: null,
-          created_at: '2026-12-01T10:00:00.000Z',
-          updated_at: '2026-12-01T10:00:00.000Z',
-          content_text: null,
-          content_markdown: null,
-          images_json: null,
-          videos_json: null,
-          author: null,
-          published_at: null,
-        },
-      ],
+      rows: [sampleRow],
       total: 6000,
     }));
     // Sınıflandırılmamış sayfası: kategori seçmeden de dışa aktarılabilir.

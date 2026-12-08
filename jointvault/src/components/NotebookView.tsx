@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { BookOpen, Code2, Download, FileText, FileWarning, Printer, RefreshCw, Tag as TagIcon } from 'lucide-react';
+import { BookOpen, Code2, Download, FileText, FileWarning, Printer, RefreshCw, Tag as TagIcon, X } from 'lucide-react';
 import {
   getAllTagsByItem,
   listCategoriesWithCounts,
@@ -20,7 +20,7 @@ import { openExternal } from '@/lib/external';
 import { categoryTreeOf } from '@/lib/taxonomy-view';
 import { CategoryTree } from '@/components/CategoryTree';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/input';
+import { Textarea, Input } from '@/components/ui/input';
 import { ConfirmDialog } from '@/components/ui/alert-dialog';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
 import { useNotice } from '@/components/ui/notice';
@@ -69,6 +69,8 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
   const [confirmAiOpen, setConfirmAiOpen] = useState(false);
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [query, setQuery] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
   const [aiReady, setAiReady] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const notice = useNotice();
@@ -103,7 +105,7 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
       // içindeki `resolveCategoryFilterIds` ile SQL'de genişler; buraya
       // istemci tarafı bir torun toplama EKLEME — çift kural drift eder.
       const [res, tags, summaryRow] = await Promise.all([
-        listNotebookItems(selected, PAGE_SIZE, page * PAGE_SIZE, sort),
+        listNotebookItems(selected, PAGE_SIZE, page * PAGE_SIZE, sort, appliedQuery),
         getAllTagsByItem(),
         selected ? getCategorySummary(selected) : Promise.resolve(null),
       ]);
@@ -117,11 +119,17 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
       setError(typeof e === 'string' ? e : e instanceof Error ? e.message : 'Sayfa yüklenemedi.');
       setLoadState('error');
     }
-  }, [selected, page, sort]);
+  }, [selected, page, sort, appliedQuery]);
 
   useEffect(() => {
     void reloadPage();
   }, [reloadPage, refreshKey]);
+
+  // Arama 250 ms debounce: her tuş vuruşunda SQL turu açılmaz.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAppliedQuery(query.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   useEffect(() => {
     void getAiStatus()
@@ -129,11 +137,11 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
       .catch(() => setAiReady(false));
   }, []);
 
-  // Seçim değişince sayfa 0'a döner; yarım kalan özet düzenlemesi atılır.
+  // Seçim/sıralama/arama değişince sayfa 0'a döner; yarım kalan özet düzenlemesi atılır.
   useEffect(() => {
     setPage(0);
     setSummaryEditing(false);
-  }, [selected, sort]);
+  }, [selected, sort, appliedQuery]);
 
   const buildSummary = async (): Promise<void> => {
     if (!selected || summaryBusy || !rows) return;
@@ -187,7 +195,7 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
   /** Dışa aktarma kapsamı: sayfa değil, seçili kategori düğümünün tüm alt ağacı. */
   const collectExport = async (): Promise<{ input: NotebookExportInput; total: number }> => {
     const [res, tags] = await Promise.all([
-      listNotebookItems(selected, EXPORT_LIMIT, 0, sort),
+      listNotebookItems(selected, EXPORT_LIMIT, 0, sort, appliedQuery),
       getAllTagsByItem(),
     ]);
     const title =
@@ -335,14 +343,34 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
 
       {/* Sağ: sayfa */}
       <section className="min-w-0 flex-1 overflow-y-auto px-6 py-8 lg:px-10">
-        <header className="mb-5 flex items-end justify-between gap-3">
+        <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="font-display text-2xl font-semibold tracking-tight">{selectedName}</h1>
             <p className="text-xs text-muted-foreground">
               {total} kayıt · sayfa {page + 1}/{totalPages}
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+            <div className="flex items-center gap-1">
+              <Input
+                type="search"
+                aria-label="Defterde ara"
+                placeholder="Defterde ara"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="w-36 sm:w-48"
+              />
+              {query && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Aramayı temizle"
+                  onClick={() => setQuery('')}
+                >
+                  <X className="size-3.5" />
+                </Button>
+              )}
+            </div>
             <Button
               variant={sort === 'new' ? 'outline' : 'ghost'}
               size="sm"
@@ -490,11 +518,20 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
           </div>
         ) : loadState === 'empty' || !rows || rows.length === 0 ? (
           <div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
-            <span>Bu sayfada kayıt yok.</span>
-            {selected === null && onOpenSettings && (
-              <Button variant="outline" size="sm" onClick={onOpenSettings}>
-                Kategorilendir — Ayarlar → AI
+            <span>
+              {appliedQuery ? 'Bu sayfada eşleşen kayıt yok.' : 'Bu sayfada kayıt yok.'}
+            </span>
+            {appliedQuery ? (
+              <Button variant="outline" size="sm" onClick={() => setQuery('')}>
+                Aramayı temizle
               </Button>
+            ) : (
+              selected === null &&
+              onOpenSettings && (
+                <Button variant="outline" size="sm" onClick={onOpenSettings}>
+                  Kategorilendir — Ayarlar → AI
+                </Button>
+              )
             )}
           </div>
         ) : (
