@@ -1,5 +1,5 @@
 import Database from '@tauri-apps/plugin-sql';
-import type { Category, Collection, ConversionJobRow, HybridSearchResult, Item, ItemArticle, ItemChunkRow, Tag } from './types';
+import type { Category, Collection, ConversionJobRow, HybridSearchResult, Item, ItemArticle, ItemChunkRow, SmartCollection, Tag } from './types';
 import { base64ToVector, cosineSimilarity, type ItemChunk } from '../chunker';
 import { createRetryCache } from '../retry-cache';
 import { runAtomic } from './atomic';
@@ -35,6 +35,15 @@ export type { ItemFilters, ItemSort };
 import { createBackupWith, runDailyBackupIfDue } from './backup';
 import { MIGRATIONS, runMigrations, type MigrationExecutor } from './migrations';
 import { buildMergeBlob } from './merge-sql';
+import { LIST_COLLECTIONS_SQL, moveCollectionPositionSql } from './collection-sql';
+import {
+  DELETE_SMART_COLLECTION_SQL,
+  INSERT_SMART_COLLECTION_SQL,
+  LIST_SMART_COLLECTIONS_SQL,
+  RENAME_SMART_COLLECTION_SQL,
+} from './smart-collections-sql';
+import { moveCollectionPositions, type CollectionDirection } from '../collection-order';
+import { parseSmartFilter, serializeSmartFilter } from '../smart-filter';
 import { getVectorIndex, invalidateVectorIndex } from '../vector-cache';
 import { MAX_DEPTH, validateCategoryCreate, validateCategoryMove } from '../taxonomy-tree';
 import { escapeLike, normalizeSearchText } from '../search-text';
@@ -488,7 +497,47 @@ export async function createCollection(name: string, user_id: string | null = nu
 
 export async function listCollections(): Promise<Collection[]> {
   const db = await getDb();
-  return db.select<Collection[]>('SELECT * FROM collections ORDER BY created_at DESC');
+  return db.select<Collection[]>(LIST_COLLECTIONS_SQL);
+}
+
+/** Kapak/açıklama güncellemesi; yalnız verilen alanlar yazılır. */
+export async function updateCollectionDetails(
+  id: string,
+  patch: {
+    name?: string;
+    description?: string | null;
+    cover_item_id?: string | null;
+    cover_url?: string | null;
+  },
+): Promise<Collection> {
+  const db = await getDb();
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  const put = (column: string, value: unknown): void => {
+    params.push(value);
+    sets.push(`${column} = $${params.length}`);
+  };
+  if (patch.name !== undefined) put('name', patch.name);
+  if (patch.description !== undefined) put('description', patch.description);
+  if (patch.cover_item_id !== undefined) put('cover_item_id', patch.cover_item_id);
+  if (patch.cover_url !== undefined) put('cover_url', patch.cover_url);
+  put('updated_at', now());
+  params.push(id);
+  await db.execute(`UPDATE collections SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
+  const [row] = await db.select<Collection[]>('SELECT * FROM collections WHERE id = $1', [id]);
+  return row;
+}
+
+/** Elle sıra: komşuyla takas, ardından tüm konumlar 0..n-1 olarak yazılır. */
+export async function moveCollection(id: string, direction: CollectionDirection): Promise<void> {
+  const db = await getDb();
+  const cols = await listCollections();
+  const next = moveCollectionPositions(cols, id, direction);
+  if (!next) return;
+  const stamp = now();
+  const body = next.map((_, i) => `${moveCollectionPositionSql(i)};`).join(' ');
+  const values = next.flatMap((row) => [row.position, stamp, row.id]);
+  await runAtomic(db, body, values);
 }
 
 export async function getOrCreateCollection(name: string): Promise<Collection> {
@@ -509,6 +558,51 @@ export async function removeCollection(id: string): Promise<void> {
   // Schema has no enforced FK here; null out in code.
   await db.execute('UPDATE items SET collection_id = NULL, updated_at = $1 WHERE collection_id = $2', [now(), id]);
   await db.execute('DELETE FROM collections WHERE id = $1', [id]);
+}
+
+// --- akıllı koleksiyonlar (göç 16) ---
+
+export interface SmartCollectionWithFilter extends SmartCollection {
+  /** Bozuk kayıtta null: uygulanamaz, yönetimden silinebilir. */
+  filter: ItemFilters | null;
+}
+
+export async function listSmartCollections(): Promise<SmartCollectionWithFilter[]> {
+  const db = await getDb();
+  const rows = await db.select<SmartCollection[]>(LIST_SMART_COLLECTIONS_SQL);
+  return rows.map((row) => ({ ...row, filter: parseSmartFilter(row.filter_json) }));
+}
+
+export async function createSmartCollection(
+  name: string,
+  filters: ItemFilters,
+): Promise<SmartCollection> {
+  const db = await getDb();
+  const row: SmartCollection = {
+    id: crypto.randomUUID(),
+    name,
+    filter_json: serializeSmartFilter(filters),
+    created_at: now(),
+    updated_at: now(),
+  };
+  await db.execute(INSERT_SMART_COLLECTION_SQL, [
+    row.id,
+    row.name,
+    row.filter_json,
+    row.created_at,
+    row.updated_at,
+  ]);
+  return row;
+}
+
+export async function updateSmartCollectionName(id: string, name: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(RENAME_SMART_COLLECTION_SQL, [name, now(), id]);
+}
+
+export async function removeSmartCollection(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(DELETE_SMART_COLLECTION_SQL, [id]);
 }
 
 // --- tags ---
@@ -1010,7 +1104,15 @@ export async function setCollectionForItems(
 // --- backup (JSON export/import, merge by id) ---
 
 // item_analysis kasıtlı hariç: `items` ile birlikte yedeklenmez, türev tablolarla tutarlı.
-const BACKUP_TABLES = ['items', 'collections', 'tags', 'categories', 'item_tags', 'item_categories'] as const;
+const BACKUP_TABLES = [
+  'items',
+  'collections',
+  'smart_collections',
+  'tags',
+  'categories',
+  'item_tags',
+  'item_categories',
+] as const;
 
 export interface VaultBackup {
   version: 1;
@@ -1406,6 +1508,8 @@ export async function searchHybridChunksPage(
 export interface CollectionWithCount extends Collection {
   count: number;
   previewThumbnails: string[];
+  /** `cover_item_id` çözümü; kayıt çöpteyse/silinmişse null. */
+  coverThumbnail: string | null;
 }
 
 export interface CategoryWithCount extends Category {
@@ -1425,9 +1529,17 @@ export async function listCollectionsWithCounts(): Promise<CollectionWithCount[]
   const previews = await db.select<{ collection_id: string; thumbnail: string }[]>(
     'SELECT collection_id, thumbnail FROM items WHERE collection_id IS NOT NULL AND deleted_at IS NULL AND thumbnail IS NOT NULL AND thumbnail != "" ORDER BY created_at DESC',
   );
+  const covers = await db.select<{ id: string; thumbnail: string | null }[]>(
+    `SELECT c.id AS id, i.thumbnail AS thumbnail
+     FROM collections c
+     LEFT JOIN items i ON i.id = c.cover_item_id AND i.deleted_at IS NULL`,
+  );
 
   const countMap = new Map<string, number>();
   for (const c of counts) countMap.set(c.collection_id, c.count);
+
+  const coverMap = new Map<string, string | null>();
+  for (const c of covers) coverMap.set(c.id, c.thumbnail);
 
   const previewMap = new Map<string, string[]>();
   for (const p of previews) {
@@ -1442,6 +1554,7 @@ export async function listCollectionsWithCounts(): Promise<CollectionWithCount[]
     ...col,
     count: countMap.get(col.id) ?? 0,
     previewThumbnails: previewMap.get(col.id) ?? [],
+    coverThumbnail: coverMap.get(col.id) ?? null,
   }));
 }
 
