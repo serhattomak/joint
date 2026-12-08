@@ -51,4 +51,16 @@ describe('mağaza manifesti', () => {
     expect(manifest.action.default_popup).toBe('popup.html');
     expect(manifest.background.service_worker).toBe('background.js');
   });
+
+  it('yayın ve gizlilik dokümanı izin modelini, mağazaları ve Firefox kararını taşır', () => {
+    const store = readFileSync(new URL('../docs/eklenti-yayin.md', import.meta.url), 'utf8');
+    const privacy = readFileSync(new URL('../docs/eklenti-gizlilik.md', import.meta.url), 'utf8');
+    expect(store).toContain('optional_host_permissions');
+    expect(store).toContain('Chrome Web Store');
+    expect(store).toContain('Edge Add-ons');
+    expect(store).toContain('Firefox kararı');
+    expect(store).toContain('veri toplamaz');
+    expect(privacy).toContain('127.0.0.1:48120');
+    expect(privacy).toContain('veri toplamaz');
+  });
 });

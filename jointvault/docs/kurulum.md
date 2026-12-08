@@ -35,15 +35,17 @@ Gereksinim: Windows 10/11 x64, 8 GB RAM, ~10 GB boş disk. GPU gerekmez (AI kapa
 Eklenti klasörü uygulamayla birlikte kurulur ve üç iş yapar: X yer imleri / Instagram
 kaydedilenler / YouTube oynatma listelerini arşive aktarır, tarayıcıda başlattığın indirmeleri
 JointVault'a devreder (hızlandırılmış iner) ve sayfadaki indirilebilir kaynakları koklar.
+Mağaza ZIP'i `npm run package:extension` ile üretilir; yayın adımları
+`docs/eklenti-yayin.md` içindedir.
 
 1. Uygulamada **Ayarlar → Eklenti**'yi aç, **Eklenti klasörünü aç** düğmesine bas.
 2. Chrome'da `chrome://extensions` adresini aç, sağ üstten **Geliştirici modu**'nu aç.
 3. **Paketlenmemiş öğe yükle** → açılan `extension` klasörünü seç.
-4. Eklenti penceresine **Ayarlar → Eklenti**'deki eşleşme anahtarını yapıştır.
-5. **1.0.0'dan güncelliyorsan** `chrome://extensions` sayfasında eklentinin **Yenile** düğmesine
-   bir kez bas: devralma ve koklama yeni izinler ister (`downloads`, `webRequest`,
-   `contextMenus`, tüm sitelerde çerez erişimi). İzinler onaylanana kadar bu özellikler sessizce
-   çalışmaz.
+4. Eklentinin dişli düğmesinden **Ayarlar** sayfasını aç, **Ayarlar → Eklenti**'deki eşleşme
+   anahtarını yapıştır.
+5. İndirme devralma, sayfa kaynağı koklama ve sağ tık menüleri varsayılan olarak kapalıdır;
+   Ayarlar'daki ilgili anahtarı açınca Chrome izin sorar. İzin verilmezse özellik çalışmaz ve
+   durum "İzin gerekli" olarak yazılır. Geniş site erişimi yalnız bu anahtarlarla istenir.
 
 Anahtarı yenilersen eklentiye yeniden girmen gerekir. Kurulumun çalıştığını aynı ekranda
 **"Eklenti bağlı — son temas: …"** satırından doğrulayabilirsin. Eklentiyi kurmadan da uygulama

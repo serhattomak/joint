@@ -1,6 +1,6 @@
 # JointVault tarayıcı eklentisi
 
-Dört iş yapar:
+Beş iş yapar:
 
 1. X yer işaretlerini, Instagram kaydedilenleri ve YouTube oynatma listelerini uygulamanın
    localhost köprüsüne (`127.0.0.1:48120`) aktarır.
@@ -11,24 +11,70 @@ Dört iş yapar:
 4. **Sağ tık menüsü** sunar: bağlantı, fotoğraf, medya, seçili bağlantı, sayfa içeriği
    (kalite seç / sormadan) ve sayfadaki tüm kaynakları devralma — her öğe ayrı açılıp
    kapatılabilir.
+5. Uygulama kapalıyken toplananları **kuyruğa alır**; araç çubuğu rozeti bekleyen sayıyı
+   gösterir, uygulama açılınca tek partide aktarılır.
 
-Eşleşme anahtarı uygulamada **Ayarlar → Eklenti**'de üretilir ve popup'a yapıştırılır.
+Eşleşme anahtarı uygulamada **Ayarlar → Eklenti**'de üretilir ve eklentinin **Ayarlar**
+sayfasına yapıştırılır. Popup yalnız durum ve hızlı eylemleri taşır; tüm ayarlar
+`options.html` içindedir.
+
+## İzin modeli
+
+Kurulumda yalnız zorunlu çekirdek istenir:
+
+| Zorunlu | Neden |
+|---|---|
+| `activeTab`, `scripting` | Yalnız kullanıcının açtığı sekmede toplama ve panel. |
+| `storage`, `alarms` | Yerel tercihler, kuyruk ve kuyruk aktarımı. |
+| `http://127.0.0.1:48120/*` | Yerel JointVault köprüsü. Uzak sunucu yoktur. |
+
+Geniş erişim gerektiren özellikler **opsiyoneldir** ve yalnız Ayarlar'daki anahtarları
+açılınca, Türkçe gerekçesiyle `chrome.permissions.request` ile istenir:
+
+| Özellik | İstenen izinler | Not |
+|---|---|---|
+| Tüm sitelerde devral | `downloads`, `cookies`, `*://*/*` | Tek açık anahtar; gerekçe kartın içinde yazılı. |
+| Sayfa kaynağı koklama | `webRequest`, `*://*/*` | Yalnız yanıt başlıkları okunur. |
+| Sağ tık menüleri | `contextMenus`, platform host'ları | X/Instagram/YouTube için dar desenler. |
+| Çerezleri aktar | `cookies`, platform host'ları | Popup düğmesi ilk kullanımda ister. |
+
+İzin verilmezse özellik **sessizce yarı çalışmaz**: popup ve Ayarlar "İzin gerekli"
+durumunu söyler. Güncelleme sonrası bir kerelik bildirim (`extPermissionsNotice`)
+gösterilir. İzin verilince arka plan API'leri `jv-permissions-changed` mesajı ve
+`chrome.permissions.onAdded` ile bağlanır; servis çalışanı yeniden başlarsa modül
+açılışı tekrar bağlar.
 
 ## Dosyalar
 
 | Dosya | Rol |
 |---|---|
-| `manifest.json` | MV3 bildirimi ve izinler |
-| `popup.html` / `popup.js` | Arayüz, sunucu bağlantısı denetimi, toplu gönderim, kuyruğa alma, devralma ayarı, kaynak listesi |
-| `outbox.js` | Giden kutusu (saf katman, `chrome`'a bağımlı değil) + `canonicalizeUrl` (uygulama portu) |
-| `outbox.test.mjs` | Kuyruk testi — `npm run test` içinde koşar |
-| `background.js` | Arka plan aktarıcı + indirme devralma + kaynak koklama (servis çalışanı, modül) |
-| `background.test.mjs` | Üç sözleşmenin testleri |
+| `manifest.json` | MV3 bildirimi; zorunlu + opsiyonel izinler, `options_ui`, WAR fontları |
+| `permissions.js` | İzin tanımlarının tek kaynağı (`FEATURE_PERMISSIONS`, `requestFeature`) |
+| `background.js` | Aktarıcı + devralma + koklama + menüler + rozet + izin kablolama |
+| `outbox.js` | Giden kutusu (saf katman) + `canonicalizeUrl` (uygulama portu) |
+| `popup.html` / `popup.js` | Durum, hızlı eylemler, kaynak listesi; ayar formu yok |
+| `options.html` / `options.js` | Bağlantı, devralma, menüler, koklama ve izin kartları |
+| `ui.css` | Popup + options ortak token ve bileşen katmanı (`src/index.css` portu) |
 | `panel.js` | Sayfaya **enjekte edilen** yüzen kaynak paneli (Shadow DOM) |
-| `fonts/` | Inter + JetBrains Mono (uygulamanın `public/fonts` kopyası); popup ve panel çevrimdışı aynı yüzü kullanır |
+| `fonts/` | Inter + JetBrains Mono; popup, options ve panel çevrimdışı aynı yüz |
 | `scrape.js` | Genel adaptör (X + otomatik sayfa kaydırma) |
 | `scrape-youtube.js` | YouTube oynatma listesi adaptörü |
 | `scrape-instagram.js` | Instagram kaydedilenler adaptörü |
+| `*.test.mjs` | Vitest sözleşmeleri (`npm run test` içinde koşar) |
+
+## Seçenekler sayfası
+
+`options.html` `chrome.action` → dişli düğmesi veya `chrome://extensions` → Ayrıntılar
+ile açılır. Bölümler:
+
+- **Bağlantı & eşleşme:** `endpoint`, `token`. Eski popup anahtarları aynen korunur.
+- **Tarayıcıdan devral:** `capture.enabled` + `capture.extensions`.
+- **Sağ tık menüleri:** `menus.enabled` + yedi öğe.
+- **Sayfa kaynağı koklama:** `sniff.enabled`.
+- **Hakkında:** sürüm ve verilen opsiyonel izinlerin özeti.
+
+Kapatmak izni geri almaz; Chrome'un izin ayarlarından ayrıca kaldırılabilir. Bu bilinçli:
+izinler paylaşıldığı için bir özelliği kapatmak diğerini bozmamalı.
 
 ## İndirme devralma
 
@@ -37,27 +83,25 @@ Eşleşme anahtarı uygulamada **Ayarlar → Eklenti**'de üretilir ve popup'a y
 Çerez olmadan oturum gerektiren sunucular 403 döner; IDM de bu yüzden çerezleri taşır.
 
 **Sıra bağlayıcıdır: önce uygulamaya sorulur, sonra iptal edilir.** Uygulama kapalıysa ya da
-`401` dönerse tarayıcı indirmesine **hiç dokunulmaz** — dosya kaybolmaz, yalnızca
+`401` dönerse tarayıcı indirmesine **hiç dokunulmaz** — dosya kaybolmaz, yalnız
 hızlandırılmaz. Tersi sıra, uygulama kapalıyken indirmeyi kaybederdi.
 
 `/download` ve `POST /collect` (`mode: download`) başarılı olduğunda uygulama **penceresini
 öne getirir** (`tray::raise_main_window`): iş uygulamada koşuyor, görünmesi gerekir.
 Ayarlar → İndirme → *"Tarayıcıdan indirince pencere öne gelsin"* anahtarıyla kapatılır.
 
-- **Uzantı listesi:** popup'tan düzenlenir; **boş bırakılırsa varsayılan liste** kullanılır
-  (varsayılanlar tek yerde, `background.js`'tedir — popup onları tekrar etmez).
+- **Uzantı listesi:** options'tan düzenlenir; **boş bırakılırsa varsayılan liste** kullanılır
+  (varsayılanlar tek yerde, `background.js`'tedir — options onları tekrar etmez).
 - **Sağ tık menüsü:** bağlantı/görsel/video üzerinde "JointVault ile indir" (iptal edilecek
   bir indirme yoktur; yalnızca kuyruğa girer).
-- **İzinler:** `downloads`, `contextMenus`, `webRequest` ve her sitede çerez okuyabilmek için
-  `*://*/*` host izni. Bunlar eklentiyi kurarken/güncellerken onay ister; IDM'in entegrasyon
-  modülü de aynı erişimi ister. Ayrıca yazı tipleri `web_accessible_resources` ile sayfaya
-  açılır (yüzen panel aynı yüzü kullanır) — panel iskeleti ve simgesi dışında hiçbir dosya
-  sayfaya açılmaz.
+- **İzin:** devralma anahtarı açılınca `downloads` + `cookies` + `*://*/*` istenir;
+  verilmeden dinleyici bağlanmaz.
 
 ## Sağ tık menüsü
 
-Her öğe popup'tan ayrı açılıp kapatılır (`chrome.storage.local.menus`); kapatılan öğe
+Her öğe options'tan ayrı açılıp kapatılır (`chrome.storage.local.menus`); kapatılan öğe
 menüde **hiç kurulmaz**. Varsayılanlar tek yerde (`background.js` → `DEFAULT_MENUS`).
+Ana anahtar `menus.enabled`'dır; `contextMenus` izni olmadan `rebuildMenus` API'ye dokunmaz.
 
 | Öğe | Göründüğü yer | Gittiği hat |
 |---|---|---|
@@ -92,16 +136,18 @@ menüde **hiç kurulmaz**. Varsayılanlar tek yerde (`background.js` → `DEFAUL
 Sonuçlar **sekme başına** `chrome.storage.session`'da tutulur (URL ile tekilleştirilir, 50 ile
 sınırlı), sekme kapanınca/adres değişince temizlenir. Görünürlük üç yerde:
 
-1. **Rozet:** araç çubuğu ikonunda sayı.
+1. **Rozet:** araç çubuğu ikonunda sayı; bekleyen kuyruk varsa önce o gösterilir.
 2. **Yüzen panel** (`panel.js`): ilk kaynakta sayfaya enjekte edilir. Kapatılırsa o sekme için
    bir daha açılmaz; kaynak bulunamayan sayfaya hiç enjekte edilmez.
 3. **Popup listesi:** tüm kaynaklar, "Devral" ve "Tümünü Devral".
 
 `panel.js` **enjekte edilir** (`chrome.scripting.executeScript({files})`): modül değildir,
 `import`/`export` kullanamaz. Her şey Shadow DOM'un içindedir ve `:host { all: initial }` ile
-sayfadan miras alınan özellikler sıfırlanır — sayfanın CSS'i paneli bozamaz.
+sayfadan miras alınan özellikler sıfırlanır — sayfanın CSS'i paneli bozamaz. Fontlar
+`web_accessible_resources` ile açılır; açılan tek kaynak sınıfı budur (`fonts/*.woff2`,
+`use_dynamic_url`).
 
-## Kuyruk (outbox) — uygulama kapalıyken toplamak
+## Kuyruk (outbox) ve rozet
 
 "Topla" isteği uygulamaya **ulaşamazsa** (uygulama kapalı) parti
 `chrome.storage.local`'daki kuyruğa yazılır; uygulama açılınca aktarılır.
@@ -109,6 +155,10 @@ sayfadan miras alınan özellikler sıfırlanır — sayfanın CSS'i paneli boza
 - **Aktarım tetikleyicileri:** ~1 dk'lık `chrome.alarms` alarmı · tarayıcı açılışı
   (`runtime.onStartup`) · popup açılışı · başarılı bir gönderim sonrası. Hepsi kuyruğu
   **tek partide** POST eder → uygulamada tek "Önizle ve onayla" diyaloğu açılır.
+- **Rozet:** `chrome.action.setBadgeText` bekleyen sayıyı yazar (999+ kısaltılır);
+  açılışta, kuyruk değişiminde ve aktarım sonrasında güncellenir, 0'da temizlenir.
+  `setTitle` "N kayıt aktarım bekliyor" der. Sekme kaynak rozeti kuyruk boşken görünür;
+  kuyruk varken rozet önce aktarımı söyler.
 - **Tekilleştirme:** iki katmanlı. Kuyrukta `canonicalizeUrl` ile (aynı gönderi iki kez
   girmez); uygulamada `XSyncReviewDialog` zaten kayıtlı olanı `KAYITLI/ÇİFT` diye atlar —
   bu yüzden tekrar gönderim güvenlidir.
@@ -120,13 +170,27 @@ sayfadan miras alınan özellikler sıfırlanır — sayfanın CSS'i paneli boza
 - **Sınır:** `chrome.alarms` tarayıcı kapalıyken çalışmaz; aktarım en geç tarayıcı açıkken
   bir dakika içinde olur.
 
+## Paketleme ve mağaza
+
+```powershell
+cd jointvault
+npm run verify:extension
+npm run package:extension
+```
+
+`verify:extension` manifest/izin modelini ve JS sözdizimini doğrular; `package:extension`
+aynı kapıyı geçtikten sonra yalnız çalışma zamanı dosyalarını
+`dev/out/jointvault-collector-<sürüm>.zip` olarak paketler. Test/doküman dosyaları
+ZIP'e girmez. Mağaza metni, izin gerekçeleri, ekran görüntüsü listesi ve adımlar:
+`docs/eklenti-yayin.md`; gizlilik politikası: `docs/eklenti-gizlilik.md`.
+
 ## Görsel dil
 
-`popup.html` uygulamanın token katmanını taşır: değerler `jointvault/src/index.css`
+`ui.css` uygulamanın token katmanını taşır: değerler `jointvault/src/index.css`
 (`@theme` + `.dark`) ile birebir aynı rol adlarıdır ve `prefers-color-scheme` ile
 gece/gündüz döner. Kural kaynağı `DESIGN.md`'dir (tek aksan systemBlue, kart = opak
-`settings-card`, emoji/glif yok, lucide ikon). `src/index.css` değişirse buradaki
-token bloğu da güncellenir.
+`settings-card`, emoji/glif yok, lucide ikon). Popup ve options aynı dosyayı kullanır;
+`src/index.css` değişirse buradaki token bloğu da güncellenir.
 
 ## `scrape-*.js` çalışma modeli (lint muafiyetinin gerekçesi)
 
@@ -139,4 +203,10 @@ için **kapatılmıştır**: lint'in önerdiği `void` öneki tamamlanma değeri
 çevirir ve beklenen Promise'i koparır. Kural burada yanlış öneri veriyor — kapatma
 bilinçlidir, ihmal değil.
 
-`popup.js` normal bir eklenti sayfasıdır (enjekte edilmez); orada kural geçerlidir.
+`popup.js`, `options.js` ve `background.js` normal eklenti sayfalarıdır (enjekte
+edilmez); orada kural geçerlidir.
+
+## Firefox
+
+Bu fazda Firefox hedefi yoktur; karar ve gerekçe `docs/eklenti-yayin.md` içindedir.
+Chrome/Edge yayınından sonra ayrı manifest ve AMO paketiyle değerlendirilir.

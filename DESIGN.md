@@ -792,12 +792,18 @@ Koordinatlar `jointvault/` köküne göredir.
   `lib/article-export.ts` (makale Markdown).
 - **CSS yardımcıları (`index.css`):** `material-rail|toolbar|sheet` · `settings-card` ·
   `transfer-row` · `record-band` · `cv-card` · `cv-row` · `skeleton-paper` · `scroll-edge-b`.
-- **Eklenti:** `extension/popup.html` bu sözlüğü ve `@theme` token'larını taşır (aynı rol
-  adları, gece/gündüz); ayrı bir tasarım dili kurmaz. Kaynak token değişince orası da güncellenir.
-  `extension/panel.js` aynı katmanın ikinci taşıyıcısıdır (sayfaya enjekte edilen yüzen kaynak
-  paneli): tokenları Shadow DOM içinde kendi `<style>`'ında tutar, yazı tiplerini eklentinin
-  kendi dosyalarından yükler — yabancı sayfanın CSS'inden hiçbir şey miras almaz
-  (`:host { all: initial }`). Ölçü ve sözlük popup'la aynıdır.
+- **Eklenti:** `extension/popup.html` ve `extension/options.html` bu sözlüğü ve `@theme`
+  token'larını taşır (aynı rol adları, gece/gündüz); ayrı bir tasarım dili kurmaz. Ortak
+  katman `extension/ui.css`'tir: popup durum + hızlı eylem, options ayar + izin kartlarıdır.
+  Kaynak token değişince `ui.css` de güncellenir. `extension/panel.js` aynı katmanın
+  ikinci taşıyıcısıdır (sayfaya enjekte edilen yüzen kaynak paneli): tokenları Shadow DOM
+  içinde kendi `<style>`'ında tutar, yazı tiplerini eklentinin kendi dosyalarından yükler —
+  yabancı sayfanın CSS'inden hiçbir şey miras almaz (`:host { all: initial }`). Ölçü ve
+  sözlük popup'la aynıdır.
+- **Eklenti izin kartları:** her opsiyonel özellik tek kartta anahtar + `dl-badge` durumu
+  ("Açık" · "Kapalı" · "İzin gerekli") + Türkçe gerekçe + yalnız izin beklerken görünen
+  "İzin ver" düğmesi. İzin reddedilirse anahtar kapanır ve durum yazıyla söylenir; sessiz
+  yarı çalışma yoktur. Kart içine kart konmaz; açıklama `.hint` satırıdır.
 - **Telefon:** `jointvault/src-tauri/src/phone_page.html` (gömülü tek sayfa; yerel token'lar, üç
   sekme, detay düzenleme) · `jointvault/src-tauri/src/phone.rs` (axum uçları, eşleşme, kütüphane,
   akış). Masaüstü `ui/*` bileşenleri buraya taşınmaz.
