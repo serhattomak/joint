@@ -52,6 +52,12 @@ Rakip bir ürünün dürüstçe kopyalayamayacağı mekanizma: **kaydetme, indir
   tarafından ancak onayla değiştirilir); defter içi arama Türkçe katlamalı ve 250 ms
   debounce'ludur; sayfa Markdown/HTML olarak dışa aktarılır, tarayıcı yazdırmasıyla PDF alınır.
   Dışa aktarma seçili kategori ağacının tümünü kapsar (5000 kayıt sınırı, aşılırsa uyarı).
+- Okuyucu ve oynatıcı: makale gövdesindeki seçim mevcut notu silmeden Markdown alıntı olarak
+  eklenir; yazı boyutu dört kademe ve kalıcıdır (`jv-reader-font`); makale başlık, kaynak,
+  tarih, etiketler ve gövdeyle Markdown olarak dışa aktarılır. Oynatıcı, altyazı aracının
+  ürettiği/çıkardığı SRT varsa Türkçe altyazı izi sunar; kayıt bazlı konumu
+  (`jv-playback:<id>`) 5 sn'de bir ve kapanışta yazar, son %5'te baştan başlar; `?` mevcut
+  klavye kısayollarını gösterir. "Varsayılana dön" bu `jv-*` tercihlerini de sıfırlar.
 - Dil: arayüzün tamamı Türkçe; `tr-TR` tarih biçimi ve Türkçe onay/uyarı metinleri.
 
 ## Capabilities and Constraints

@@ -358,6 +358,15 @@ Defter, kategori başına okunabilir bir sayfadır: solda kategori ağacı, sağ
 - **Güvenlik:** HTML çıktısında tüm kullanıcı metni kaçırılır; yalnız `http(s)` görsel gömülür,
   yerel yol dosya adı olarak yazılır. Dosya seçimi Rust tarafındadır (`export_backup`).
 
+## Okuyucu ve oynatıcı (bağlayıcı)
+
+- **Altyazı izi:** yalnız altyazı aracının ürettiği/çıkardığı SRT dosyası varsa sunulur; etiket ve dil Türkçedir. SRT yoksa kontrol **çizilmez** (Ölü-Kontrol-Yok). Dosya asset protokolüne güvenmeden okunur, WebVTT'ye çevrilir ve Blob `<track>` olarak beslenir; sahte/boş track yoktur.
+- **Kaldığın yerden devam:** konum kayıt kimliği başına `jv-playback:<id>` anahtarında tutulur; 5 sn'de bir, duraklatma ve kapanışta yazılır. Son %5'te açılış baştan başlar; **Baştan başlat** konumu sıfırlar. Ses ve video aynı kuraldır.
+- **Klavye yardımı:** `?` mevcut kısayolları erişilebilir diyalogda listeler; Escape kapatır, odak diyaloğun içinde kalır. Yeni kısayol uydurulmaz.
+- **Okuyucu yazı boyutu:** dört kademe (`A− · A · A+ · A++`), yalnız okuyucuda; tercih `jv-reader-font` ile kalıcıdır. "Varsayılana dön" `jv-*` anahtarlarıyla birlikte siler.
+- **Seçimden nota ekle:** yalnız makale gövdesindeki seçim, mevcut notu silmeden Markdown alıntı (`> satır` + `Kaynak: [başlık](url)`) olarak eklenir; kayıt sonrası `Notice` söylenir, boş seçimde düğme pasiftir.
+- **Makaleyi Markdown dışa aktar:** başlık, kaynak URL, tarih, etiketler ve gövde taşınır; dosya adı `slugify` ile Türkçe→ASCII üretilir, yazım `export_backup` ile Rust tarafında yapılır.
+
 ## Filtre paneli
 
 Seçim tek bir **`Filtrele`** düğmesinden yapılır; ama **yürürlükteki kurallar gizlenmez**.
@@ -757,7 +766,9 @@ Koordinatlar `jointvault/` köküne göredir.
   iki motorun işlerini toplar, `download-progress` bitişi bildirmediği için bitişi
   `lib/downloads.ts` → `DOWNLOADS_CHANGED_EVENT` taşır).
 - **Yardımcılar:** `lib/nav-history.ts` (geri/ileri) · `lib/use-drag-dismiss.ts` (çekip-kapat) ·
-  `lib/theme.ts` (tema) · `lib/platform.ts` (platform mürekkebi).
+  `lib/theme.ts` (tema) · `lib/platform.ts` (platform mürekkebi) · `lib/playback.ts` (kaldığı yerden
+  devam) · `lib/subtitles.ts` (SRT→WebVTT, aday yollar) · `lib/reader.ts` (yazı boyutu, alıntı→not) ·
+  `lib/article-export.ts` (makale Markdown).
 - **CSS yardımcıları (`index.css`):** `material-rail|toolbar|sheet` · `settings-card` ·
   `transfer-row` · `record-band` · `cv-card` · `cv-row` · `skeleton-paper` · `scroll-edge-b`.
 - **Eklenti:** `extension/popup.html` bu sözlüğü ve `@theme` token'larını taşır (aynı rol
