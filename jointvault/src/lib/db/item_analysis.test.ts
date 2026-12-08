@@ -8,9 +8,10 @@ describe('migration 6 — item_analysis', () => {
     const v6 = MIGRATIONS.find((m) => m.version === 6);
     expect(v6).toBeTruthy();
     // Göç 8 (kategori hiyerarşisi), 9 (arama metni), 10 (dönüşüm geçmişi),
-    // 11 (indirme kaynağı / telefon erişimi), 12 (kayıt kaynağı) ve
-    // 13 (yumuşak silme) sonradan eklendi.
-    expect(pending.map((m) => m.version)).toEqual([6, 7, 8, 9, 10, 11, 12, 13]);
+    // 11 (indirme kaynağı / telefon erişimi), 12 (kayıt kaynağı),
+    // 13 (yumuşak silme), 14 (telefon süre önbelleği) ve
+    // 15 (telefon içerik tekilleştirme) sonradan eklendi.
+    expect(pending.map((m) => m.version)).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
     expect(v6!.statements.join('\n')).toContain('CREATE TABLE IF NOT EXISTS item_analysis');
     // Faz 2 alanı Faz 1'de rezerve:
     expect(v6!.statements.join('\n')).toContain('visual_notes_json');
