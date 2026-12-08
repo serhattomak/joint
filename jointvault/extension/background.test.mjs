@@ -216,12 +216,18 @@ describe('background.js bekleyen kuyruk rozeti', () => {
     expect(chromeStub.calls.titles.at(-1)).toEqual({ title: 'JointVault Collector' });
   });
 
-  it('sekme kaynak rozeti bekleyen sayıyı başlıkta birlikte söyler', async () => {
+  it('sekme rozeti bekleyen sayıyı önceler, kuyruk boşalınca kaynağa döner', async () => {
     const store = {
-      ...queueOf(['https://x.com/i/status/1']),
+      ...queueOf(['https://x.com/i/status/1', 'https://x.com/i/status/2']),
       sniff: { enabled: true },
     };
     const { chromeStub } = await loadWorker(store, async () => RAW);
+    chromeStub.setActiveTab({ id: 5, url: 'https://example.com/sayfa' });
+
+    await vi.waitFor(() => {
+      expect(chromeStub.calls.badges.at(-1)).toEqual({ text: '2' });
+    });
+
     chromeStub.webRequestListeners[0]({
       tabId: 5,
       url: 'https://example.com/klip.mp4',
@@ -229,11 +235,21 @@ describe('background.js bekleyen kuyruk rozeti', () => {
     });
 
     await vi.waitFor(() => {
-      expect(chromeStub.calls.badges.at(-1)).toEqual({ tabId: 5, text: '1' });
+      expect(chromeStub.calls.badges.at(-1)).toEqual({ tabId: 5, text: '2' });
       expect(chromeStub.calls.titles.at(-1)).toEqual({
         tabId: 5,
-        title: '1 kaynak · 1 bekleyen aktarım',
+        title: '1 kaynak · 2 bekleyen aktarım',
       });
+    });
+
+    delete store[OUTBOX_KEY];
+    chromeStub.storageChangedListeners[0](
+      { [OUTBOX_KEY]: { oldValue: { items: [] }, newValue: undefined } },
+      'local',
+    );
+    await vi.waitFor(() => {
+      expect(chromeStub.calls.badges.at(-1)).toEqual({ tabId: 5, text: '1' });
+      expect(chromeStub.calls.titles.at(-1)).toEqual({ tabId: 5, title: '1 kaynak' });
     });
   });
 });

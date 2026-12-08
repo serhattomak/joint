@@ -161,6 +161,7 @@ async function flush() {
   const { items } = await readOutbox(storage);
   if (items.length === 0) {
     await syncPendingBadge();
+    await refreshActiveBadge();
     return { state: 'empty' };
   }
 
@@ -186,6 +187,7 @@ async function flush() {
     items.map((it) => canonicalizeUrl(it.url)),
   );
   await syncPendingBadge();
+  await refreshActiveBadge();
   return { state: 'sent', sent: items.length, pending: remaining };
 }
 
@@ -517,10 +519,14 @@ async function clearResources(tabId) {
 async function paintBadge(tabId, count) {
   if (!chrome.action) return;
   const pending = await pendingCount(storage);
-  await Promise.resolve(
-    chrome.action.setBadgeText({ tabId, text: badgeText(count) }),
-  ).catch(() => {});
-  if (count > 0) {
+  // Bekleyen aktarım her şeyden önemli: rozet önce onu gösterir.
+  const text = pending > 0 ? badgeText(pending) : badgeText(count);
+  await Promise.resolve(chrome.action.setBadgeText({ tabId, text })).catch(() => {});
+  if (pending > 0) {
+    await Promise.resolve(
+      chrome.action.setBadgeBackgroundColor({ tabId, color: '#ff3b30' }),
+    ).catch(() => {});
+  } else if (count > 0) {
     await Promise.resolve(
       chrome.action.setBadgeBackgroundColor({ tabId, color: '#007aff' }),
     ).catch(() => {});
@@ -532,6 +538,17 @@ async function paintBadge(tabId, count) {
         ? `${pending} kayıt aktarım bekliyor`
         : 'JointVault Collector';
   await setTitle({ tabId, title });
+}
+
+/** Aktif sekmenin kaynak rozetini yeniden çiz (kuyruk boşalınca bayat sayı kalmasın). */
+async function refreshActiveBadge() {
+  if (!chrome.tabs) return;
+  const [active] = await chrome.tabs
+    .query({ active: true, lastFocusedWindow: true })
+    .catch(() => []);
+  if (!active || typeof active.id !== 'number') return;
+  const items = await resourcesOf(active.id);
+  await paintBadge(active.id, items.length);
 }
 
 /** Koklanan kaynağı sekme listesine ekler; rozeti, paneli ve menüyü tazeler. */
@@ -636,6 +653,7 @@ async function applyPermissionsChange() {
   wireFeatureApis();
   await refreshMenusForActiveTab();
   await syncPendingBadge();
+  await refreshActiveBadge();
 }
 
 if (chrome.tabs) {
@@ -663,7 +681,12 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 // Kuyruk değişince rozet; menü/koklama anahtarları değişince ilgili hat.
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  if (changes[OUTBOX_KEY]) void syncPendingBadge();
+  if (changes[OUTBOX_KEY]) {
+    void (async () => {
+      await syncPendingBadge();
+      await refreshActiveBadge();
+    })();
+  }
   if (changes.sniff) void refreshSniffFlag();
   if (changes.menus) void refreshMenusForActiveTab();
 });
@@ -685,6 +708,7 @@ chrome.runtime.onStartup.addListener(() => {
   void refreshSniffFlag();
   void refreshMenusForActiveTab();
   void syncPendingBadge();
+  void refreshActiveBadge();
 });
 chrome.runtime.onInstalled.addListener((details) => {
   ensureAlarm();
@@ -692,6 +716,7 @@ chrome.runtime.onInstalled.addListener((details) => {
   void refreshSniffFlag();
   void refreshMenusForActiveTab();
   void syncPendingBadge();
+  void refreshActiveBadge();
   // Güncelleme sonrası izinler opsiyonel oldu: popup bir kez anlatsın.
   if (details && details.reason === 'update') {
     void chrome.storage.local.set({ extPermissionsNotice: true });
@@ -743,6 +768,7 @@ ensureAlarm();
 wireFeatureApis();
 void refreshSniffFlag();
 void syncPendingBadge();
+void refreshActiveBadge();
 void refreshMenusForActiveTab();
 
 export { sniffedResource, isPlatformUrl, rebuildMenus, DEFAULT_MENUS, SNIFF_MIN_BYTES };
