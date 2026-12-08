@@ -718,9 +718,17 @@ chrome.runtime.onInstalled.addListener((details) => {
   void syncPendingBadge();
   void refreshActiveBadge();
   // Güncelleme sonrası izinler opsiyonel oldu: popup bir kez anlatsın.
-  if (details && details.reason === 'update') {
-    void chrome.storage.local.set({ extPermissionsNotice: true });
-  }
+  // `permissionsModel` ile yalnız bu modele geçişte gösterilir; sonraki
+  // güncellemelerde banner tekrar etmez.
+  void (async () => {
+    const { permissionsModel } = await chrome.storage.local.get({ permissionsModel: 0 });
+    if (permissionsModel >= 2) return;
+    if (details && details.reason === 'update') {
+      await chrome.storage.local.set({ extPermissionsNotice: true, permissionsModel: 2 });
+    } else {
+      await chrome.storage.local.set({ permissionsModel: 2 });
+    }
+  })();
 });
 
 /*

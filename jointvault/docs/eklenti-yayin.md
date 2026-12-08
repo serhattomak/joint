@@ -49,7 +49,7 @@ tar -tf dev/out/jointvault-collector-1.5.0.zip
      indirme oturum gerektiriyorsa okunur; yalnız yerel uygulamaya gider.
    - Gizlilik politikası URL'si:
      `https://github.com/serhattomak/joint/blob/master/jointvault/docs/eklenti-gizlilik.md`
-     (Chrome, herkese açık URL ister; gerekirse GitHub Pages aynası kullanılır).
+     (Chrome, herkese açık URL ister; depo özel ise GitHub Pages/ayna gerekir).
 5. **İzin gerekçeleri:** aşağıdaki tabloyu inceleme notuna kopyala. Zorunlu izinler
    kurulumda, opsiyonel izinler yalnız ilgili anahtar açılınca istenir.
 6. **Ekran görüntüleri:** gerçek eklentiden alınmalı; uydurulmuş görsel yüklenmez.

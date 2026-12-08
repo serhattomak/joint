@@ -23,6 +23,7 @@ Eklenti, çalışması için yalnızca yerel depoda şunları tutar:
   kaynak koklama (`sniff`), son devralma özeti (`lastCapture`).
 - Uygulama kapalıyken toplanan kayıtların kuyruğu (`jv_outbox`).
 - İzin bildirimi durumu (`extPermissionsNotice`).
+- İzin modeli sürümü (`permissionsModel`); yalnız güncelleme bildiriminin bir kez gösterilmesi için.
 - Sekme başına koklanan kaynak listesi (`chrome.storage.session`); sayfa
   yenilenince/tarayıcı kapanınca silinir.
 

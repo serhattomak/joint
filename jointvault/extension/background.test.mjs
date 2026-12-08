@@ -261,7 +261,13 @@ describe('background.js bekleyen kuyruk rozeti', () => {
     chromeStub.installedListeners[0]({ reason: 'update' });
     await vi.waitFor(() => {
       expect(store.extPermissionsNotice).toBe(true);
+      expect(store.permissionsModel).toBe(2);
     });
+
+    delete store.extPermissionsNotice;
+    chromeStub.installedListeners[0]({ reason: 'update' });
+    await settle();
+    expect(store.extPermissionsNotice).toBeUndefined();
   });
 
   it('izin değişim mesajı arka planı tazeler ve ok döner', async () => {

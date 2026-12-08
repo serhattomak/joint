@@ -26,6 +26,24 @@ describe('mağaza manifesti', () => {
     expect(manifest.optional_host_permissions).toContain('*://*/*');
   });
 
+  it('geniş host zorunlu izinlere konursa doğrulama reddeder', () => {
+    const bad = { ...manifest, host_permissions: ['*://*/*'] };
+    const errors = validateManifest(bad, {
+      packageVersion: pkg.version,
+      extensionDir: new URL('.', import.meta.url),
+    });
+    expect(errors.join('\n')).toContain('host_permissions');
+  });
+
+  it('sürüm package.json ile uyuşmazsa doğrulama reddeder', () => {
+    const bad = { ...manifest, version: '9.9.9' };
+    const errors = validateManifest(bad, {
+      packageVersion: pkg.version,
+      extensionDir: new URL('.', import.meta.url),
+    });
+    expect(errors.join('\n')).toContain('package.json');
+  });
+
   it('paket yalnız çalışma zamanı dosyalarını taşır', () => {
     expect(EXTENSION_FILES).not.toContain('README.md');
     expect(EXTENSION_FILES).not.toContain('manifest.test.mjs');
