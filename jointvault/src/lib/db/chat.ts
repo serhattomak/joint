@@ -110,10 +110,16 @@ export async function deleteChatSession(id: string): Promise<void> {
 
 export async function appendChatMessage(
   sessionId: string,
-  input: { role: 'user' | 'assistant'; content: string; references?: ChatReferenceSnapshot },
+  input: {
+    role: 'user' | 'assistant';
+    content: string;
+    references?: ChatReferenceSnapshot;
+    /** UI'daki mesaj kimliği; düzenle/sil aynı satırı bulabilsin diye. */
+    id?: string;
+  },
 ): Promise<ChatMessageRow> {
   const db = await getDb();
-  const id = crypto.randomUUID();
+  const id = input.id ?? crypto.randomUUID();
   const ts = now();
   const refs = input.references ? JSON.stringify(input.references) : null;
 

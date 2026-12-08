@@ -8,6 +8,7 @@ import {
   PinOff,
   Plus,
   Sparkles,
+  Square,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { askVault, getAiStatus, isAiEnabled, useAiWarmupStatus, type AiStatus } from '@/lib/ai';
@@ -30,6 +31,7 @@ import { ChatMessages, type ChatMessage } from '@/components/ChatMessages';
 import { ConfirmDialog } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useNotice } from '@/components/ui/notice';
 
 const SMART_PROMPT_TEMPLATES = [
   {
@@ -101,7 +103,9 @@ export function AiAssistantView({ onOpenItem, onOpenSettings }: AiAssistantViewP
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [scrollTargetId, setScrollTargetId] = useState<string | null>(null);
   const warmup = useAiWarmupStatus();
+  const notice = useNotice();
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const stopRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     void getAiStatus().then(setStatus).catch(() => null);
@@ -183,36 +187,49 @@ export function AiAssistantView({ onOpenItem, onOpenSettings }: AiAssistantViewP
       .catch(() => setSearchResults([]));
   }, []);
 
-  const sendQuery = async (queryText: string) => {
+  const sendQuery = async (
+    queryText: string,
+    options: { appendUser?: boolean; historyOverride?: ChatMessage[] } = {},
+  ) => {
     const q = queryText.trim();
     if (!q || busy || !aiEnabled) return;
+
+    const appendUser = options.appendUser !== false;
+    const baseMessages = options.historyOverride ?? messages;
 
     let sid = activeId;
     if (!sid) sid = await createSession();
 
-    const history = messages
+    const history = baseMessages
       .filter((m) => !m.isStreaming)
       .map((m) => ({ role: m.role, content: m.content }));
+    const controller = new AbortController();
+    stopRef.current = controller;
+    const jobId = crypto.randomUUID();
     const userMsgId = crypto.randomUUID();
     const assistantMsgId = crypto.randomUUID();
 
     setMessages((prev) => [
       ...prev,
-      { id: userMsgId, role: 'user', content: q },
+      ...(appendUser ? [{ id: userMsgId, role: 'user' as const, content: q }] : []),
       { id: assistantMsgId, role: 'assistant', content: '', isStreaming: true },
     ]);
     setInput('');
     setBusy(true);
     setPhase('streaming');
 
-    void appendChatMessage(sid, { role: 'user', content: q })
-      .then(refreshSessions)
-      .catch(() => null);
+    if (appendUser) {
+      void appendChatMessage(sid, { id: userMsgId, role: 'user', content: q })
+        .then(refreshSessions)
+        .catch(() => null);
+    }
 
     let didQuery = false;
     try {
       const { answer, references, queryItems } = await askVault(q, {
         history,
+        jobId,
+        signal: controller.signal,
         onToken: (token) =>
           setMessages((prev) =>
             prev.map((m) => (m.id === assistantMsgId ? { ...m, content: m.content + token } : m)),
@@ -229,20 +246,30 @@ export function AiAssistantView({ onOpenItem, onOpenSettings }: AiAssistantViewP
         },
       });
 
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantMsgId
-            ? { ...m, content: answer, references, queryItems, isStreaming: false }
-            : m,
-        ),
-      );
+      const aborted = controller.signal.aborted;
 
-      await appendChatMessage(sid, {
-        role: 'assistant',
-        content: answer,
-        references: { chunks: references, query: queryItems },
-      });
-      await refreshSessions();
+      if (aborted && !answer.trim()) {
+        // Boş kısmi yanıt mesaj olarak yazılmaz (Ölü-Kontrol-Yok'un sohbet karşılığı).
+        setMessages((prev) => prev.filter((m) => m.id !== assistantMsgId));
+        notice.push({ text: 'Yanıt durduruldu.', tone: 'info' });
+      } else {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantMsgId
+              ? { ...m, content: answer, references, queryItems, isStreaming: false }
+              : m,
+          ),
+        );
+
+        await appendChatMessage(sid, {
+          id: assistantMsgId,
+          role: 'assistant',
+          content: answer,
+          references: { chunks: references, query: queryItems },
+        });
+        await refreshSessions();
+        if (aborted) notice.push({ text: 'Yanıt durduruldu.', tone: 'info' });
+      }
     } catch (e) {
       const errText =
         typeof e === 'string'
@@ -256,6 +283,7 @@ export function AiAssistantView({ onOpenItem, onOpenSettings }: AiAssistantViewP
         ),
       );
     } finally {
+      if (stopRef.current === controller) stopRef.current = null;
       setBusy(false);
       setPhase('idle');
     }
@@ -553,14 +581,27 @@ export function AiAssistantView({ onOpenItem, onOpenSettings }: AiAssistantViewP
                 disabled={!ready || busy}
                 className="flex-1 bg-transparent text-sm placeholder:text-muted-foreground focus:outline-none disabled:opacity-50"
               />
-              <Button
-                type="submit"
-                size="sm"
-                disabled={!ready || busy || input.trim().length === 0}
-                className="size-8 p-0"
-              >
-                <CornerDownLeft className="size-4" />
-              </Button>
+              {busy ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0 gap-1.5"
+                  onClick={() => stopRef.current?.abort()}
+                >
+                  <Square className="size-3.5" />
+                  Durdur
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={!ready || input.trim().length === 0}
+                  className="size-8 p-0"
+                >
+                  <CornerDownLeft className="size-4" />
+                </Button>
+              )}
             </form>
           </footer>
         )}

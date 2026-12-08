@@ -727,6 +727,10 @@ oturumun kendisidir. İki bölge: solda **geçmiş paneli**, sağda mesaj akış
   balon biçimi açılmaz.
 - **Durum sözcükleri:** `Arşiv taranıyor…` (yapısal sorgu sürerken, spinner + sözcük), akan imleç
   (streaming), `⚠️ <hata>`. Renk tek başına anlam taşımaz.
+- **Durdur:** yalnız akış ya da yapısal sorgu sürerken gönder düğmesinin yerinde durur (kare ikon +
+  `Durdur`). Kesme anındadır; "durduruluyor" ara durumu yoktur. O ana kadarki metin asistan mesajı
+  olarak kaydedilir (referanslarıyla); metin boşsa mesaj yazılmaz ve `Notice` "Yanıt durduruldu." der.
+  AI kapalıyken giriş çubuğuyla birlikte çizilmez.
 - **Bulunan Kayıtlar:** yapısal sorgu sonucu satır kartları — solda platform rozeti + `truncate`
   başlık, sağda `data-num` tarih; tıklayınca kayıt modalı açılır. Referans (chunk) kartlarıyla aynı
   ailedendir; ikinci bir "sonuç kartı" sözlüğü açılmaz.
