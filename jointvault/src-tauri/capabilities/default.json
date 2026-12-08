@@ -20,6 +20,8 @@
       "allow": [{ "path": "**" }]
     },
     "dialog:default",
+    "updater:default",
+    "process:allow-restart",
     "clipboard-manager:default",
     "clipboard-manager:allow-read-text",
     "clipboard-manager:allow-write-text",
