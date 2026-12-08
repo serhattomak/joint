@@ -131,6 +131,7 @@ pub fn run() {
       ai::ai_download_model,
       ai::ai_embed,
       ai::ai_chat_stream,
+      ai::ai_chat_cancel,
       ai::ai_suggest_tags,
       ai::ai_summarize,
       ai::ai_warmup,

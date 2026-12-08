@@ -2,6 +2,7 @@ use crate::component_download::install_component;
 use crate::hardware::{self, GpuInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -227,6 +228,40 @@ struct AiProcessManager {
 }
 
 static MANAGER: Mutex<Option<AiProcessManager>> = Mutex::new(None);
+
+/// Sohbet akışı iptal bayrakları: `job_id` başına TEK seferlik.
+///
+/// Akış döngüsü bayrağı `take_cancelled` ile tüketir; normal bitişte
+/// `CancelFlagGuard` temizler. Böylece aynı kimlikle ikinci bir akış bayat
+/// bayrakla kendiliğinden kesilmez ve kayıt sonsuz büyümez.
+static CHAT_CANCELS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+fn cancel_set() -> std::sync::MutexGuard<'static, Option<HashSet<String>>> {
+    CHAT_CANCELS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn mark_cancelled(job_id: &str) {
+    cancel_set()
+        .get_or_insert_with(HashSet::new)
+        .insert(job_id.to_string());
+}
+
+fn take_cancelled(job_id: &str) -> bool {
+    cancel_set()
+        .as_mut()
+        .map(|set| set.remove(job_id))
+        .unwrap_or(false)
+}
+
+/// Akış hangi yoldan çıkarsa çıksın (normal bitiş, hata, erken `?`) işin
+/// iptal kaydını bırakmaz.
+struct CancelFlagGuard(String);
+
+impl Drop for CancelFlagGuard {
+    fn drop(&mut self) {
+        let _ = take_cancelled(&self.0);
+    }
+}
 
 fn get_str(payload: &Value, key: &str) -> Result<String, String> {
     payload
@@ -1065,9 +1100,20 @@ pub async fn ai_embed(app: AppHandle, payload: Value) -> Result<Vec<Vec<f32>>, S
 }
 
 // Qwen 2.5 Sohbet Üretimi (Streaming destekli)
+//
+// İptal: TS `ai_chat_cancel` çağırır, `job_id` bayrağa yazılır. Döngü bir
+// sonraki parçada bayrağı tüketir ve o ana kadarki `full_text`'i döndürür.
+// Bayrak başta TEMİZLENMEZ: kullanıcı akış Rust tarafında başlamadan önce
+// Durdur'a basarsa iptal kaybolmasın (kimlikler tek kullanımlık UUID).
+#[tauri::command]
+pub fn ai_chat_cancel(job_id: String) {
+    mark_cancelled(&job_id);
+}
+
 #[tauri::command]
 pub async fn ai_chat_stream(app: AppHandle, payload: Value) -> Result<String, String> {
     let job_id = get_str(&payload, "job_id")?;
+    let _guard = CancelFlagGuard(job_id.clone());
     let messages: Value = payload
         .get("messages")
         .cloned()
@@ -1124,6 +1170,14 @@ pub async fn ai_chat_stream(app: AppHandle, payload: Value) -> Result<String, St
     let mut buffer = String::new();
 
     while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Stream koptu: {e}"))? {
+        if take_cancelled(&job_id) {
+            let _ = app.emit(
+                "ai-chat-cancelled",
+                serde_json::json!({ "job_id": &job_id, "full_text": &full_text }),
+            );
+            return Ok(full_text);
+        }
+
         let chunk_str = String::from_utf8_lossy(&chunk);
         buffer.push_str(&chunk_str);
 
@@ -1634,8 +1688,9 @@ pub async fn ai_categorize_batch(app: AppHandle, payload: Value) -> Result<Value
 #[cfg(test)]
 mod tests {
     use super::{
-        decide_offload, is_registered_chat_file, resolve_ai_enabled, should_warmup, OffloadMode,
-        AI_DISABLED_MESSAGE, ALL_GPU_LAYERS, BYTES_PER_MIB, VRAM_RESERVE_MB,
+        decide_offload, is_registered_chat_file, mark_cancelled, resolve_ai_enabled, should_warmup,
+        take_cancelled, OffloadMode, AI_DISABLED_MESSAGE, ALL_GPU_LAYERS, BYTES_PER_MIB,
+        VRAM_RESERVE_MB,
     };
     use crate::hardware::{GpuInfo, GpuSource};
 
@@ -1884,5 +1939,15 @@ mod tests {
         // Gömme modeli bir SOHBET modeli değildir: yanlışlıkla "doğrulanmış" olmamalı.
         assert!(!is_registered_chat_file("bge-m3-Q8_0.gguf"));
         assert!(!is_registered_chat_file(""));
+    }
+
+    // --- sohbet iptal kaydı: job başına TEK seferlik bayrak ---
+
+    #[test]
+    fn cancel_flag_is_one_shot_per_job() {
+        mark_cancelled("job-a");
+        assert!(take_cancelled("job-a"));
+        assert!(!take_cancelled("job-a"), "bayrak tüketilmeli");
+        assert!(!take_cancelled("job-b"));
     }
 }
