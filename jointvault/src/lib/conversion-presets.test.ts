@@ -93,6 +93,23 @@ describe('parsePresets', () => {
       },
     ]);
   });
+
+  it('yanlış tip/enum ayarları varsayılana indirger', () => {
+    const [preset] = parsePresets(
+      JSON.stringify([
+        {
+          id: 'p1',
+          name: 'Bozuk ayar',
+          target: 'mp4',
+          options: { quality: 'uydurma', resolution: 1080, gif_width: 99999, mute: 'evet' },
+        },
+      ]),
+    );
+    expect(preset.options.quality).toBe('balanced');
+    expect(preset.options.resolution).toBe('original');
+    expect(preset.options.gif_width).toBe(960);
+    expect(preset.options.mute).toBe(false);
+  });
 });
 
 describe('storage turu', () => {

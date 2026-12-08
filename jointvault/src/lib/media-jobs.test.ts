@@ -160,4 +160,17 @@ describe('historyRowView', () => {
     expect(view.inputMissing).toBe(false);
     expect(view.outputMissing).toBe(false);
   });
+
+  it('çok çıktılı işte sayıyı söyler, biri eksikse işaretler', () => {
+    const multi = row({
+      output_paths: ['C:\\arsiv\\a-1.png', 'C:\\arsiv\\a-2.png'],
+      target: 'png',
+    });
+    expect(historyRowView(multi, new Set(['C:\\arsiv\\a.mp4', 'C:\\arsiv\\a-1.png', 'C:\\arsiv\\a-2.png'])).meta).toBe(
+      '→ 2 çıktı',
+    );
+    const missing = historyRowView(multi, new Set(['C:\\arsiv\\a.mp4', 'C:\\arsiv\\a-1.png']));
+    expect(missing.outputMissing).toBe(true);
+    expect(missing.meta).toBe('çıktı silinmiş: a-2.png');
+  });
 });

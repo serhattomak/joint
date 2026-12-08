@@ -209,9 +209,11 @@ export function historyRowView(
   existing: Set<string> | null,
 ): HistoryRowView {
   const inputs = row.inputs.length > 0 ? row.inputs : [row.input_path];
-  const output = row.output_paths[0] ?? null;
+  const outputs = row.output_paths;
+  const output = outputs[0] ?? null;
   const inputMissing = existing !== null && inputs.some((path) => !existing.has(path));
-  const outputMissing = existing !== null && output !== null && !existing.has(output);
+  const missingOutput = existing !== null ? outputs.find((path) => !existing.has(path)) : undefined;
+  const outputMissing = missingOutput !== undefined;
   const sourceLabel =
     inputs.length > 1
       ? `${inputs.length} dosya · ${basenameOf(inputs[0])}`
@@ -220,10 +222,12 @@ export function historyRowView(
   let meta: string;
   if (row.status === 'error' && row.error_message) {
     meta = row.error_message;
-  } else if (output && !outputMissing) {
-    meta = `→ ${basenameOf(output)}`;
   } else if (outputMissing) {
-    meta = `çıktı silinmiş: ${basenameOf(output ?? '')}`;
+    meta = `çıktı silinmiş: ${basenameOf(missingOutput ?? '')}`;
+  } else if (outputs.length > 1) {
+    meta = `→ ${outputs.length} çıktı`;
+  } else if (output) {
+    meta = `→ ${basenameOf(output)}`;
   } else if (inputMissing) {
     meta = `kaynak silinmiş: ${basenameOf(inputs[0])}`;
   } else {

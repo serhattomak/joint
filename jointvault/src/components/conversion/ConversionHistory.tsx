@@ -154,7 +154,9 @@ export function ConversionHistory({
                 </Stamp>
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
-                    <span className="truncate text-sm">{view.sourceLabel}</span>
+                    <span className="truncate text-sm" title={row.inputs.join('\n')}>
+                      {view.sourceLabel}
+                    </span>
                     <Badge variant="outline">{jobKindLabel(row.job_kind)}</Badge>
                     <Badge variant="outline">.{row.target}</Badge>
                     {inputMissing && (
@@ -167,7 +169,7 @@ export function ConversionHistory({
                     className={`truncate text-2xs text-muted-foreground ${
                       row.status === 'error' ? '' : 'font-mono'
                     }`}
-                    title={meta}
+                    title={output ?? meta}
                   >
                     {meta}
                   </span>
