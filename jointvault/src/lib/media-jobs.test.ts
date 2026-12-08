@@ -2,11 +2,31 @@ import { describe, expect, it } from 'vitest';
 import {
   formatJobDuration,
   historyKindFilter,
+  historyRowView,
   jobKindLabel,
   jobSettingsSummary,
   parseJobSettings,
   parseJobStringArray,
 } from './media-jobs';
+import type { ConversionJobRow } from './db/types';
+
+const row = (patch: Partial<ConversionJobRow> = {}): ConversionJobRow => ({
+  id: 'j1',
+  input_path: 'C:\\arsiv\\a.mp4',
+  output_paths: ['C:\\arsiv\\a-mp4.mp4'],
+  target: 'mp4',
+  source_kind: 'video',
+  status: 'done',
+  error_message: null,
+  size_bytes: null,
+  created_at: '2026-12-08T10:00:00.000Z',
+  finished_at: '2026-12-08T10:00:05.000Z',
+  job_kind: 'convert',
+  inputs: ['C:\\arsiv\\a.mp4'],
+  settings: {},
+  duration_ms: 5000,
+  ...patch,
+});
 
 describe('historyKindFilter', () => {
   it('tür listesini parametreli IN cümlesine çevirir', () => {
@@ -109,5 +129,35 @@ describe('JSON ayrıştırma', () => {
     expect(parseJobSettings('{"quality":"balanced"}')).toEqual({ quality: 'balanced' });
     expect(parseJobStringArray('["a",1,"b"]')).toEqual(['a', 'b']);
     expect(parseJobStringArray('{}')).toEqual([]);
+  });
+});
+
+describe('historyRowView', () => {
+  it('var olan çıktıyı yol olarak gösterir', () => {
+    const view = historyRowView(
+      row(),
+      new Set(['C:\\arsiv\\a.mp4', 'C:\\arsiv\\a-mp4.mp4']),
+    );
+    expect(view.outputMissing).toBe(false);
+    expect(view.inputMissing).toBe(false);
+    expect(view.meta).toBe('→ a-mp4.mp4');
+  });
+
+  it('silinmiş çıktıyı dürüstçe söyler', () => {
+    const view = historyRowView(row(), new Set(['C:\\arsiv\\a.mp4']));
+    expect(view.outputMissing).toBe(true);
+    expect(view.meta).toBe('çıktı silinmiş: a-mp4.mp4');
+  });
+
+  it('silinmiş kaynağı işaretler', () => {
+    const view = historyRowView(row(), new Set());
+    expect(view.inputMissing).toBe(true);
+    expect(view.sourceLabel).toBe('a.mp4');
+  });
+
+  it('durum okunamadıysa suçlama basmaz', () => {
+    const view = historyRowView(row(), null);
+    expect(view.inputMissing).toBe(false);
+    expect(view.outputMissing).toBe(false);
   });
 });

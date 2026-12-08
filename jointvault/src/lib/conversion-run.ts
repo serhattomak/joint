@@ -145,6 +145,20 @@ export async function inspectConversionPaths(paths: string[]): Promise<Conversio
   }
 }
 
+/**
+ * Geçmiş satırı için dosya varlığı. `null` = durum okunamadı; çağıran
+ * "silinmiş" damgası basmaz (yanlış suçlama yok).
+ */
+export async function inspectExistingPaths(paths: string[]): Promise<Set<string> | null> {
+  if (paths.length === 0) return new Set();
+  try {
+    const info = await invoke<ConversionFileInfo[]>('conversion_inspect', { paths });
+    return new Set(info.map((item) => item.path));
+  } catch {
+    return null;
+  }
+}
+
 export async function scanConversionDir(path: string): Promise<ConversionFileInfo[]> {
   try {
     return await invoke<ConversionFileInfo[]>('conversion_scan_dir', { path });

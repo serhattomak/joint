@@ -4,6 +4,7 @@
  * ayrıştırma, satır özeti ve süre biçimi testle çivilenir.
  */
 import { basenameOf } from './convert-path';
+import type { ConversionJobRow } from './db/types';
 
 export type MediaJobKind =
   | 'convert'
@@ -189,4 +190,45 @@ export function jobSettingsSummary(row: SummaryRow): string {
   }
 
   return '';
+}
+
+export interface HistoryRowView {
+  sourceLabel: string;
+  output: string | null;
+  outputMissing: boolean;
+  inputMissing: boolean;
+  meta: string;
+}
+
+/**
+ * Geçmiş satırının metinleri. `existing` null ise dosya durumu okunamamıştır:
+ * "silinmiş" damgası basılmaz, yol olduğu gibi gösterilir.
+ */
+export function historyRowView(
+  row: ConversionJobRow,
+  existing: Set<string> | null,
+): HistoryRowView {
+  const inputs = row.inputs.length > 0 ? row.inputs : [row.input_path];
+  const output = row.output_paths[0] ?? null;
+  const inputMissing = existing !== null && inputs.some((path) => !existing.has(path));
+  const outputMissing = existing !== null && output !== null && !existing.has(output);
+  const sourceLabel =
+    inputs.length > 1
+      ? `${inputs.length} dosya · ${basenameOf(inputs[0])}`
+      : basenameOf(row.input_path);
+
+  let meta: string;
+  if (row.status === 'error' && row.error_message) {
+    meta = row.error_message;
+  } else if (output && !outputMissing) {
+    meta = `→ ${basenameOf(output)}`;
+  } else if (outputMissing) {
+    meta = `çıktı silinmiş: ${basenameOf(output ?? '')}`;
+  } else if (inputMissing) {
+    meta = `kaynak silinmiş: ${basenameOf(inputs[0])}`;
+  } else {
+    meta = row.input_path;
+  }
+
+  return { sourceLabel, output, outputMissing, inputMissing, meta };
 }
