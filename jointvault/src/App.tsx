@@ -845,6 +845,7 @@ function App() {
             open={wizardOpen}
             onOpenChange={setWizardOpen}
             onOpenSettings={() => openSettings('ai')}
+            onSaved={refresh}
           />
           <QuickDownloadDialog
             open={quickDlOpen}

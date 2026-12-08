@@ -11,11 +11,21 @@ import {
 import { Progress } from '@/components/ui/progress';
 import { Stamp } from '@/components/ui/stamp';
 import { HealthRow } from '@/components/DiagnosticsPanel';
-import { markOnboarded } from '@/lib/onboarding';
+import { Input } from '@/components/ui/input';
+import {
+  clearOnboardingStep,
+  markOnboarded,
+  readOnboardingStep,
+  writeOnboardingStep,
+} from '@/lib/onboarding';
 import { getHealth, type HealthReport } from '@/lib/health';
 import { WHISPER_MODELS } from '@/lib/whisper';
 import { getAiStatus, saveAiConfig, type AiStatus } from '@/lib/ai';
 import { recommendChatModel } from '@/lib/chat-model';
+import { createItem, updateItem } from '@/lib/db/client';
+import { describeError } from '@/lib/errors';
+import { detectPlatform, fetchPreview } from '@/lib/platform';
+import { scrapeAndStoreArticle } from '@/lib/scraper';
 import {
   cancelComponentDownload,
   downloadComponent,
@@ -29,7 +39,14 @@ import {
 // İki indirme de PAYLAŞILAN motordan geçer (`downloadComponent` → `component_download`);
 // burada ikinci bir indirme motoru YOKTUR. AI adımı varsayılan olarak KAPALIDIR ve
 // kullanıcı istemeden hiçbir şey indirmez.
-const STEPS = ['Medya motoru', 'Konuşma', 'Yapay zekâ (opsiyonel)', 'İndirme klasörü'];
+const STEPS = [
+  'Medya motoru',
+  'Konuşma',
+  'Yapay zekâ (opsiyonel)',
+  'İndirme klasörü',
+  'Tarayıcı eklentisi',
+  'İlk kayıt',
+];
 
 // ffmpeg + ffprobe TEK arşivde (`ffmpeg-tools`, ~191 MB) iner; ffmpeg satırı yeter.
 const FFMPEG_COMPONENT_ID = 'ffmpeg';
@@ -60,9 +77,11 @@ interface OnboardingWizardProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onOpenSettings: () => void;
+  /** İlk kayıt eklendiğinde arşiv ızgarası tazelenir. */
+  onSaved?: () => void;
 }
 
-export function OnboardingWizard({ open, onOpenChange, onOpenSettings }: OnboardingWizardProps) {
+export function OnboardingWizard({ open, onOpenChange, onOpenSettings, onSaved }: OnboardingWizardProps) {
   const [step, setStep] = useState(0);
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [checked, setChecked] = useState(false);
@@ -78,6 +97,11 @@ export function OnboardingWizard({ open, onOpenChange, onOpenSettings }: Onboard
   const [chatJob, setChatJob] = useState<{ id: string; jobId: string } | null>(null);
   const [chatPct, setChatPct] = useState<number | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
+  // İlk kayıt adımı: mevcut kaydetme hattı (createItem → önizleme → kazıma).
+  const [firstUrl, setFirstUrl] = useState('');
+  const [firstBusy, setFirstBusy] = useState(false);
+  const [firstSaved, setFirstSaved] = useState(false);
+  const [firstError, setFirstError] = useState<string | null>(null);
   const last = step >= STEPS.length - 1;
 
   const ffmpegJobRef = useRef<string | null>(null);
@@ -90,6 +114,7 @@ export function OnboardingWizard({ open, onOpenChange, onOpenSettings }: Onboard
 
   useEffect(() => {
     if (!open) return;
+    setStep(readOnboardingStep(STEPS.length));
     setChecked(false);
     setHealth(null);
     setFfmpegError(null);
@@ -111,8 +136,15 @@ export function OnboardingWizard({ open, onOpenChange, onOpenSettings }: Onboard
       .catch(() => setComponents({}));
   }, [open]);
 
+  const goStep = (next: number): void => {
+    const clamped = Math.min(Math.max(next, 0), STEPS.length - 1);
+    setStep(clamped);
+    writeOnboardingStep(clamped);
+  };
+
   const close = (done: boolean): void => {
     if (done) markOnboarded();
+    clearOnboardingStep();
     setStep(0);
     onOpenChange(false);
   };
@@ -191,6 +223,41 @@ export function OnboardingWizard({ open, onOpenChange, onOpenSettings }: Onboard
     setChatJob(null);
     setChatPct(null);
     await cancelComponentDownload(jobId);
+  };
+
+  const saveFirstItem = async (): Promise<void> => {
+    const url = firstUrl.trim();
+    if (!/^https?:\/\//i.test(url)) {
+      setFirstSaved(false);
+      setFirstError('Geçerli bir http(s) adresi gir.');
+      return;
+    }
+    if (firstBusy) return;
+    setFirstBusy(true);
+    setFirstError(null);
+    try {
+      const item = await createItem({ url, platform: detectPlatform(url) });
+      setFirstSaved(true);
+      setFirstUrl('');
+      onSaved?.();
+      // Önizleme ve kazıma kaydı beklemez; başarısızsa kayıt yine durur.
+      void fetchPreview(url)
+        .then((preview) => {
+          if (!preview || (!preview.title && !preview.thumbnail)) return;
+          return updateItem(item.id, { title: preview.title, thumbnail: preview.thumbnail })
+            .then(onSaved)
+            .catch(() => undefined);
+        })
+        .catch(() => undefined);
+      void scrapeAndStoreArticle(item.id, url)
+        .then(onSaved)
+        .catch(() => undefined);
+    } catch (e) {
+      setFirstSaved(false);
+      setFirstError(describeError(e, 'Kaydedilemedi.'));
+    } finally {
+      setFirstBusy(false);
+    }
   };
 
   const ffmpegReady = health?.ffmpeg.available === true && health?.ffprobe.available === true;
@@ -387,6 +454,61 @@ export function OnboardingWizard({ open, onOpenChange, onOpenSettings }: Onboard
             </>
           )}
 
+          {step === 4 && (
+            <>
+              <p className="text-sm text-muted-foreground">
+                X, Instagram ve YouTube kayıtlarını arşive aktarmanın tek yolu tarayıcı
+                eklentisidir. Eklenti olmadan da bağlantı yapıştırarak kaydedebilirsin.
+              </p>
+              <ol className="flex flex-col gap-1.5 text-sm">
+                <li>1. Chrome veya Edge’de JointVault eklentisini kur.</li>
+                <li>2. Araç çubuğunda JointVault ikonunu sabitle.</li>
+                <li>3. Kaydettiğin gönderiler eklenti panelinden arşive akar.</li>
+              </ol>
+              <div className="flex gap-2">
+                <Button size="sm" onClick={() => goStep(step + 1)}>
+                  Kurdum
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => goStep(step + 1)}>
+                  Atla
+                </Button>
+              </div>
+            </>
+          )}
+
+          {step === 5 && (
+            <>
+              <p className="text-sm text-muted-foreground">
+                Arşivin boş kalmasın: ilk bağlantını ekle. Kayıt hemen oluşur; başlık ve
+                kapak arka planda tamamlanır.
+              </p>
+              <div className="flex gap-2">
+                <Input
+                  value={firstUrl}
+                  onChange={(e) => {
+                    setFirstUrl(e.target.value);
+                    setFirstSaved(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') void saveFirstItem();
+                  }}
+                  placeholder="https://…"
+                  aria-label="İlk kaydın adresi"
+                  autoFocus
+                />
+                <Button
+                  size="sm"
+                  onClick={() => void saveFirstItem()}
+                  disabled={firstBusy || !firstUrl.trim()}
+                >
+                  Kaydet
+                </Button>
+              </div>
+              {firstSaved && <p className="text-xs text-state-acquired">İlk kayıt arşivde.</p>}
+              {firstError && <p className="text-xs text-destructive">{firstError}</p>}
+            </>
+          )}
+
           <div className="flex gap-1.5" aria-label={`Adım ${step + 1} / ${STEPS.length}`}>
             {STEPS.map((s, i) => (
               <span
@@ -401,12 +523,12 @@ export function OnboardingWizard({ open, onOpenChange, onOpenSettings }: Onboard
             Atla
           </Button>
           {step > 0 && (
-            <Button variant="outline" onClick={() => setStep((s) => s - 1)}>
+            <Button variant="outline" onClick={() => goStep(step - 1)}>
               Geri
             </Button>
           )}
           {!last && (
-            <Button variant="outline" onClick={() => setStep((s) => s + 1)}>
+            <Button variant="outline" onClick={() => goStep(step + 1)}>
               İleri
             </Button>
           )}
