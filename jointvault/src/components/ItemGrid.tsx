@@ -62,6 +62,8 @@ interface ItemGridProps {
   aiEnabled?: boolean;
   /** AI kapalıyken Ayarlar → Yapay Zekâ'ya götürür (ölü düğme yok). */
   onOpenAiSettings?: () => void;
+  /** Kural şeridinden akıllı koleksiyon kaydedildi: App listeyi tazeler. */
+  onSmartCreated?: () => void;
 }
 
 // İlk boyamada sadece ilk dilim kurulur, gerisi boş karelerde büyür.
@@ -105,6 +107,7 @@ export function ItemGrid({
   onPlayMedia,
   aiEnabled = true,
   onOpenAiSettings,
+  onSmartCreated,
 }: ItemGridProps & { onPickVideo: (item: Item) => void; onConvert: (item: Item) => void }) {
   // Sayfa verisi: filtre+arama SQL'de (LIMIT/OFFSET), ekrana tek sayfa gelir.
   const [rows, setRows] = useState<Item[]>([]);
@@ -433,6 +436,16 @@ export function ItemGrid({
       sort={sort}
       onSort={onSortChange}
       total={total}
+      filters={{
+        platform,
+        collectionId,
+        categoryId,
+        tagId,
+        favorite: favoritesOnly ? true : undefined,
+        hasLocal: localOnly ? true : undefined,
+        sort,
+      }}
+      onSmartCreated={onSmartCreated}
     />
   );
 

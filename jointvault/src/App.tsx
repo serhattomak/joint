@@ -27,7 +27,17 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { NoticeProvider } from '@/components/ui/notice';
 import { ResizeHandles } from '@/components/ui/window-controls';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { listCategories, listCollections, listItems, listTags, resetDb, runDailyBackup, type ItemSort } from '@/lib/db/client';
+import {
+  listCategories,
+  listCollections,
+  listItems,
+  listSmartCollections,
+  listTags,
+  resetDb,
+  runDailyBackup,
+  type ItemSort,
+  type SmartCollectionWithFilter,
+} from '@/lib/db/client';
 import { getAiStatus, isAiEnabled } from '@/lib/ai';
 import { initItemIndexRefresh } from '@/lib/ai-index';
 import { classifyDbError, type DbInitError } from '@/lib/db/db-errors';
@@ -110,6 +120,8 @@ function App() {
   const [collections, setCollections] = useState<Collection[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
+  const [smartCollections, setSmartCollections] = useState<SmartCollectionWithFilter[]>([]);
+  const [activeSmartId, setActiveSmartId] = useState<string | null>(null);
   const [view, setView] = useState<'grid' | 'rows'>(() =>
     window.localStorage.getItem('jv-view') === 'rows' ? 'rows' : 'grid',
   );
@@ -175,18 +187,20 @@ function App() {
 
   const switchSort = (next: ItemSort): void => {
     setSort(next);
+    setActiveSmartId(null);
     window.localStorage.setItem('jv-sort', next);
   };
 
   useEffect(() => {
     let live = true;
     /* Hatayı yutmak yok: arşiv açılamadıysa kullanıcı bunu görmeli. */
-    void Promise.all([listCollections(), listCategories(), listTags()])
-      .then(([nextCollections, nextCategories, nextTags]) => {
+    void Promise.all([listCollections(), listCategories(), listTags(), listSmartCollections()])
+      .then(([nextCollections, nextCategories, nextTags, nextSmart]) => {
         if (!live) return;
         setCollections(nextCollections);
         setCategories(nextCategories);
         setTags(nextTags);
+        setSmartCollections(nextSmart);
         setBootError(null);
         /* Açılış yedeği (günde bir). Başarısız olsa bile uygulama çalışmaya
            devam eder — yedek alamamak, arşivi açamamaktan iyidir. */
@@ -255,6 +269,7 @@ function App() {
     setTagId('all');
     setFavoritesOnly(false);
     setLocalOnly(false);
+    setActiveSmartId(null);
     setToolboxTool(null);
     setRoute('vault');
   };
@@ -300,6 +315,7 @@ function App() {
 
   const goFavorites = (): void => {
     leaveViews();
+    setActiveSmartId(null);
     setFavoritesOnly(true);
     setLocalOnly(false);
     setPlatform('all');
@@ -310,6 +326,7 @@ function App() {
 
   const goLocal = (): void => {
     leaveViews();
+    setActiveSmartId(null);
     setFavoritesOnly(false);
     setLocalOnly(true);
     setPlatform('all');
@@ -331,6 +348,7 @@ function App() {
   // arşivi açar; aksi hâlde yazılan şeyin karşılığı görünmez olurdu.
   const handleQuery = (next: string): void => {
     setQuery(next);
+    setActiveSmartId(null);
     if (next.trim() !== '' && !isVault) showAll();
   };
 
@@ -369,18 +387,41 @@ function App() {
   };
   const pickPlatform = (p: string): void => {
     setPlatform(p);
+    setActiveSmartId(null);
     leaveViews();
   };
   const pickCollection = (id: string): void => {
     setCollectionId(id);
+    setActiveSmartId(null);
     leaveViews();
   };
   const pickCategory = (id: string): void => {
     setCategoryId(id);
+    setActiveSmartId(null);
     leaveViews();
   };
   const pickTag = (id: string): void => {
     setTagId(id);
+    setActiveSmartId(null);
+    leaveViews();
+  };
+
+  /*
+   * Akıllı koleksiyon uygulanınca filtre durumu birebir yazılır: çipler,
+   * kapsam sekmesi ve sıralama görünür kalır (Kural-Görünür-Kalır). Arama
+   * kaydedilmediği için mevcut aramaya dokunulmaz.
+   */
+  const applySmart = (smart: SmartCollectionWithFilter): void => {
+    const f = smart.filter;
+    if (!f) return;
+    setPlatform(f.platform ?? 'all');
+    setCollectionId(f.collectionId ?? 'all');
+    setCategoryId(f.categoryId ?? 'all');
+    setTagId(f.tagId ?? 'all');
+    setFavoritesOnly(f.favorite === true);
+    setLocalOnly(f.hasLocal === true);
+    switchSort(f.sort ?? 'new');
+    setActiveSmartId(smart.id);
     leaveViews();
   };
 
@@ -518,6 +559,9 @@ function App() {
       else openStats();
     },
     onSettings: () => openSettings(),
+    smartCollections,
+    smartActiveId: activeSmartId,
+    onSmartCollection: applySmart,
   };
 
   return (
@@ -619,6 +663,7 @@ function App() {
                     onPlayMedia={handlePlayMedia}
                     aiEnabled={aiEnabled ?? undefined}
                     onOpenAiSettings={() => openSettings('ai')}
+                    onSmartCreated={refresh}
                   />
                 </div>
               ) : route === 'downloads' ? (

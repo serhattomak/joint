@@ -1,13 +1,24 @@
 import { useState } from 'react';
-import { ChevronDown, ListFilter, X } from 'lucide-react';
+import { BookmarkPlus, ChevronDown, ListFilter, X } from 'lucide-react';
 import { cn } from 'cn';
 import { CategoryTree, OptionRow } from '@/components/CategoryTree';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { useNotice } from '@/components/ui/notice';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover';
 import { Select } from '@/components/ui/select';
 import { PLATFORM_META, PLATFORM_ORDER } from '@/lib/platform';
 import type { Category, Collection, Tag } from '@/lib/db/types';
-import type { ItemSort } from '@/lib/db/client';
+import { createSmartCollection, type ItemFilters, type ItemSort } from '@/lib/db/client';
+import { describeError } from '@/lib/errors';
 import { categoryTreeOf } from '@/lib/taxonomy-view';
 
 /*
@@ -40,6 +51,9 @@ interface RuleStripProps {
   sort: ItemSort;
   onSort: (s: ItemSort) => void;
   total: number;
+  /** Yürürlükteki filtrenin kaydedilebilir hâli (arama hariç). */
+  filters: ItemFilters;
+  onSmartCreated?: () => void;
 }
 
 interface Option {
@@ -154,6 +168,29 @@ function FilterPanel({
 
 export function RuleStrip(props: RuleStripProps) {
   const { collections, categories, tags } = props;
+  const notice = useNotice();
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [smartName, setSmartName] = useState('');
+  const [smartBusy, setSmartBusy] = useState(false);
+  const [smartError, setSmartError] = useState<string | null>(null);
+
+  const saveSmart = async (): Promise<void> => {
+    const name = smartName.trim();
+    if (!name || smartBusy) return;
+    setSmartBusy(true);
+    setSmartError(null);
+    try {
+      await createSmartCollection(name, props.filters);
+      setSaveOpen(false);
+      setSmartName('');
+      notice.push({ text: 'Akıllı koleksiyon kaydedildi.', tone: 'ok' });
+      props.onSmartCreated?.();
+    } catch (e) {
+      setSmartError(describeError(e, 'Akıllı koleksiyon kaydedilemedi.'));
+    } finally {
+      setSmartBusy(false);
+    }
+  };
   const activeCollection = collections.find((c) => c.id === props.collectionId);
   const activeCategory = categories.find((c) => c.id === props.categoryId);
   const activeTag = tags.find((t) => t.id === props.tagId);
@@ -265,6 +302,19 @@ export function RuleStrip(props: RuleStripProps) {
       ))}
 
       <div className="ml-auto flex shrink-0 items-center gap-3">
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1.5 px-2 text-xs"
+          onClick={() => {
+            setSmartError(null);
+            setSaveOpen(true);
+          }}
+          title="Yürürlükteki filtreyi akıllı koleksiyon olarak kaydet"
+        >
+          <BookmarkPlus aria-hidden className="size-3.5" />
+          <span className="hidden sm:inline">Akıllı koleksiyon</span>
+        </Button>
         <Select
           label="Sıralama"
           size="sm"
@@ -277,6 +327,36 @@ export function RuleStrip(props: RuleStripProps) {
           {props.total.toLocaleString('tr-TR')} kayıt
         </span>
       </div>
+
+      <Dialog open={saveOpen} onOpenChange={setSaveOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Akıllı koleksiyon</DialogTitle>
+            <DialogDescription>
+              Yürürlükteki filtre ve sıralama adlandırılıp kenar çubuğuna eklenir. Arama
+              kaydedilmez.
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            value={smartName}
+            onChange={(e) => setSmartName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void saveSmart();
+            }}
+            placeholder="Akıllı koleksiyon adı"
+            autoFocus
+          />
+          {smartError && <p className="text-xs text-destructive">{smartError}</p>}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSaveOpen(false)}>
+              Vazgeç
+            </Button>
+            <Button onClick={() => void saveSmart()} disabled={!smartName.trim() || smartBusy}>
+              Kaydet
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

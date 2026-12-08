@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import {
   BarChart3,
   BookMarked,
@@ -6,6 +6,7 @@ import {
   Download,
   FolderKanban,
   LayoutGrid,
+  ListFilter,
   RefreshCw,
   Settings,
   Sparkles,
@@ -13,6 +14,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { getAiStatus, useAiWarmupStatus } from '@/lib/ai';
+import type { SmartCollectionWithFilter } from '@/lib/db/client';
 
 export type SidebarView =
   | 'all'
@@ -33,6 +35,10 @@ interface SidebarProps {
   onHome: () => void;
   onView: (view: Exclude<SidebarView, 'all'>) => void;
   onSettings: () => void;
+  /** Geçerli filtreli akıllı koleksiyonlar; bozuk kayıtlar burada çizilmez. */
+  smartCollections: SmartCollectionWithFilter[];
+  smartActiveId?: string | null;
+  onSmartCollection: (smart: SmartCollectionWithFilter) => void;
 }
 
 interface NavEntry {
@@ -136,6 +142,42 @@ function NavButton({
   );
 }
 
+/*
+ * Akıllı koleksiyon ray öğesi: gezinme durağı değil, filtrenin adlandırılmış
+ * kısayoludur. Bu yüzden "Tümü" aktifliği bozulmaz; yalnız uygulanan kayıt
+ * sessiz bir vurgu taşır.
+ */
+function SmartNavButton({
+  smart,
+  active,
+  compact,
+  onPick,
+}: {
+  smart: SmartCollectionWithFilter;
+  active: boolean;
+  compact?: boolean;
+  onPick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onPick}
+      aria-pressed={active}
+      title={smart.name}
+      className={`flex items-center gap-2 rounded-sm py-1.5 pr-2 text-left transition-colors duration-150 ease-paper ${
+        compact ? 'shrink-0 px-2 text-xs whitespace-nowrap' : 'w-full pl-7 text-sm'
+      } ${
+        active
+          ? 'bg-primary/10 font-medium text-primary'
+          : 'text-rail-foreground/55 hover:bg-card/50 hover:text-rail-foreground'
+      }`}
+    >
+      <ListFilter aria-hidden className={compact ? 'size-3.5 shrink-0' : 'size-3.5 shrink-0 opacity-80'} />
+      <span className="min-w-0 flex-1 truncate">{smart.name}</span>
+    </button>
+  );
+}
+
 function GroupLabel({ children }: { children: React.ReactNode }) {
   return (
     <p className="px-2 pt-3 pb-1 text-2xs text-rail-foreground/45">
@@ -180,7 +222,20 @@ export function Sidebar(props: SidebarProps) {
         {entries
           .filter((e) => e.group === 'arşiv')
           .map((e) => (
-            <NavButton key={e.key} entry={e} aiStatus={aiStatusInfo} />
+            <Fragment key={e.key}>
+              <NavButton entry={e} aiStatus={aiStatusInfo} />
+              {e.key === 'collections' &&
+                props.smartCollections
+                  .filter((smart) => smart.filter !== null)
+                  .map((smart) => (
+                    <SmartNavButton
+                      key={smart.id}
+                      smart={smart}
+                      active={props.smartActiveId === smart.id}
+                      onPick={() => props.onSmartCollection(smart)}
+                    />
+                  ))}
+            </Fragment>
           ))}
         <GroupLabel>Araçlar</GroupLabel>
         {entries
@@ -209,20 +264,33 @@ export function SidebarStrip(props: SidebarProps) {
       className="material-rail flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-2 py-1.5 text-rail-foreground md:hidden"
     >
       {entries.map((e) => (
-        <button
-          key={e.key}
-          type="button"
-          onClick={e.run}
-          aria-current={e.active ? 'page' : undefined}
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-sm px-2 py-1 text-xs whitespace-nowrap transition-colors duration-150 ease-paper [&_svg]:size-3.5 ${
-            e.active
-              ? 'bg-card font-medium text-foreground'
-              : 'text-rail-foreground/65 hover:bg-card/50 hover:text-rail-foreground'
-          }`}
-        >
-          {e.icon}
-          {e.label}
-        </button>
+        <Fragment key={e.key}>
+          <button
+            type="button"
+            onClick={e.run}
+            aria-current={e.active ? 'page' : undefined}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-sm px-2 py-1 text-xs whitespace-nowrap transition-colors duration-150 ease-paper [&_svg]:size-3.5 ${
+              e.active
+                ? 'bg-card font-medium text-foreground'
+                : 'text-rail-foreground/65 hover:bg-card/50 hover:text-rail-foreground'
+            }`}
+          >
+            {e.icon}
+            {e.label}
+          </button>
+          {e.key === 'collections' &&
+            props.smartCollections
+              .filter((smart) => smart.filter !== null)
+              .map((smart) => (
+                <SmartNavButton
+                  key={smart.id}
+                  smart={smart}
+                  compact
+                  active={props.smartActiveId === smart.id}
+                  onPick={() => props.onSmartCollection(smart)}
+                />
+              ))}
+        </Fragment>
       ))}
     </nav>
   );
