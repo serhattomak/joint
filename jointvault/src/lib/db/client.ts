@@ -17,14 +17,17 @@ import {
   VAULT_STATS_PLATFORMS_SQL,
   VAULT_STATS_TAGS_SQL,
   VAULT_STATS_TOTALS_SQL,
+  assignCategoryItemsSql,
   buildItemConditions,
+  clearCategoryItemsSql,
   listItemIdsSql,
+  normalizeItemSql,
+  planIdChunks,
   restoreItemsSql,
   softDeleteItemsSql,
   type ItemFilters,
   type ItemSort,
 } from './items-sql';
-
 // ItemFilters/ItemSort saf SQL katmanına taşındı (items-sql.ts); tüketici
 // arayüzü değişmez — client buradan yeniden dışa aktarır.
 export type { ItemFilters, ItemSort };
@@ -254,15 +257,22 @@ export async function listItemsWithRemoteThumbnail(
 /**
  * Yalnızca seçili kimliklerin satırları (toplu işlemler tam tabloyu çekmesin).
  * `includeDeleted` yalnızca çöp sayfası gibi açıkça isteyen iç çağrıda açılır.
+ * "Tüm sonuç" seçimi 1000+ kimlik getirebilir: sorgular 999 değişken sınırı
+ * için parçalanır, sonuç birleştirilir.
  */
 export async function listItemsByIds(ids: string[], includeDeleted = false): Promise<Item[]> {
   if (ids.length === 0) return [];
   const db = await getDb();
-  const inClause = ids.map((_, i) => `$${i + 1}`).join(', ');
-  const rows = await db.select<ItemRow[]>(
-    `SELECT * FROM items WHERE id IN (${inClause})${includeDeleted ? '' : ' AND deleted_at IS NULL'}`,
-    ids,
-  );
+  const rows: ItemRow[] = [];
+  for (const slice of planIdChunks(ids)) {
+    const inClause = slice.map((_, i) => `$${i + 1}`).join(', ');
+    rows.push(
+      ...(await db.select<ItemRow[]>(
+        `SELECT * FROM items WHERE id IN (${inClause})${includeDeleted ? '' : ' AND deleted_at IS NULL'}`,
+        slice,
+      )),
+    );
+  }
   return rows.map(toItem);
 }
 
@@ -309,11 +319,14 @@ export async function removeItem(id: string): Promise<void> {
   await db.execute(SOFT_DELETE_ITEM_SQL, [now(), id]);
 }
 
-/** Toplu silme: tek UPDATE ile çöpe taşır; chunk'lar durur, indeks geçerli kalır. */
+/** Toplu silme: parça parça UPDATE ile çöpe taşır; chunk'lar 999 sınırının altında, indeks geçerli kalır. */
 export async function removeItems(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const db = await getDb();
-  await db.execute(softDeleteItemsSql(ids.length), [now(), ...ids]);
+  const at = now();
+  for (const slice of planIdChunks(ids)) {
+    await db.execute(softDeleteItemsSql(slice.length), [at, ...slice]);
+  }
 }
 
 // --- çöp kutusu (yumuşak silme) ---
@@ -330,7 +343,11 @@ export async function listTrashPage(limit: number, offset: number): Promise<{ ro
 export async function restoreItems(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const db = await getDb();
-  await db.execute(restoreItemsSql(ids.length), [now(), ...ids]);
+  const at = now();
+  // "Tüm sonuç" seçiminin geri alması 1000+ kimlik olabilir: parçalı.
+  for (const slice of planIdChunks(ids)) {
+    await db.execute(restoreItemsSql(slice.length), [at, ...slice]);
+  }
 }
 
 /**
@@ -615,14 +632,18 @@ export async function setTagsForItem(item_id: string, tag_ids: string[]): Promis
 export async function addTagsToItems(itemIds: string[], tagIds: string[]): Promise<void> {
   if (itemIds.length === 0 || tagIds.length === 0) return;
   const db = await getDb();
-  const itemClause = itemIds.map((_, i) => `$${i + 1}`).join(', ');
-  const tagClause = tagIds.map((_, i) => `$${itemIds.length + i + 1}`).join(', ');
-  await db.execute(
-    `INSERT OR IGNORE INTO item_tags (item_id, tag_id)
-     SELECT i.id, t.id FROM items i, tags t
-     WHERE i.id IN (${itemClause}) AND t.id IN (${tagClause})`,
-    [...itemIds, ...tagIds],
-  );
+  /* "Tüm sonuç" seçimi 1000+ kayıt getirir: kimlikler 999 değişken sınırı
+     için parçalanır (etiket sayısı az olduğundan parça başına toplam güvenli). */
+  for (const itemSlice of planIdChunks(itemIds)) {
+    const itemClause = itemSlice.map((_, i) => `$${i + 1}`).join(', ');
+    const tagClause = tagIds.map((_, i) => `$${itemSlice.length + i + 1}`).join(', ');
+    await db.execute(
+      `INSERT OR IGNORE INTO item_tags (item_id, tag_id)
+       SELECT i.id, t.id FROM items i, tags t
+       WHERE i.id IN (${itemClause}) AND t.id IN (${tagClause})`,
+      [...itemSlice, ...tagIds],
+    );
+  }
 }
 
 // --- categories (mirror of tags: broad topics, many-to-many) ---
@@ -897,15 +918,10 @@ export async function setCategoryForItems(
   const CHUNK = 400;
   for (let i = 0; i < itemIds.length; i += CHUNK) {
     const slice = itemIds.slice(i, i + CHUNK);
-    const ph = slice.map((_, j) => `$${j + 2}`).join(', ');
-    const statements = [`DELETE FROM item_categories WHERE item_id IN (${ph});`];
-    if (categoryId) {
-      // Aynı blob'u paylaşan ikinci deyim: $1 kategori, $2.. kimlikler.
-      statements.push(
-        `INSERT INTO item_categories (item_id, category_id) SELECT id, $1 FROM items WHERE id IN (${ph});`,
-      );
-    }
-    await runAtomicSafe(db, statements.join(' '), [categoryId, ...slice]);
+    /* DELETE ve INSERT aynı blob'u paylaşır: $1 kategori, $2.. kimlikler.
+       categoryId null ise yalnız silme yarısı koşar. */
+    const body = categoryId ? assignCategoryItemsSql(slice.length) : clearCategoryItemsSql(slice.length);
+    await runAtomicSafe(db, body, [categoryId, ...slice]);
   }
 }
 
@@ -944,11 +960,8 @@ async function normalizeItemCategoriesDb(db: Database): Promise<{ changed: numbe
       const statements: string[] = [];
       for (const target of slice) {
         values.push(target.itemId, target.categoryId);
-        const n = values.length;
-        statements.push(
-          `DELETE FROM item_categories WHERE item_id = $${n - 1}; ` +
-            `INSERT INTO item_categories (item_id, category_id) VALUES ($${n - 1}, $${n});`,
-        );
+        // Yer tutucular döngüde sıralı: $base kimlik, $base+1 kategori.
+        statements.push(normalizeItemSql(values.length - 1));
       }
       await runAtomicSafe(db, statements.join(' '), values);
     }
@@ -966,18 +979,21 @@ export async function normalizeItemCategories(): Promise<{ changed: number }> {
   return normalizeItemCategoriesDb(await getDb());
 }
 
-/** Toplu koleksiyon taşıma: tek UPDATE. */
+/** Toplu koleksiyon taşıma: tek UPDATE (parça başına; 999 değişken bütçesi). */
 export async function setCollectionForItems(
   itemIds: string[],
   collectionId: string | null,
 ): Promise<void> {
   if (itemIds.length === 0) return;
   const db = await getDb();
-  const inClause = itemIds.map((_, i) => `$${i + 3}`).join(', ');
-  await db.execute(
-    `UPDATE items SET collection_id = $1, updated_at = $2 WHERE id IN (${inClause})`,
-    [collectionId, now(), ...itemIds],
-  );
+  const at = now();
+  for (const slice of planIdChunks(itemIds)) {
+    const inClause = slice.map((_, i) => `$${i + 3}`).join(', ');
+    await db.execute(
+      `UPDATE items SET collection_id = $1, updated_at = $2 WHERE id IN (${inClause})`,
+      [collectionId, at, ...slice],
+    );
+  }
 }
 
 // --- backup (JSON export/import, merge by id) ---

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations, type MigrationExecutor } from './migrations';
-import { buildItemConditions, listItemIdsSql } from './items-sql';
+import { buildItemConditions, listItemIdsSql, planIdChunks } from './items-sql';
 
 /*
  * "Tüm filtrelenmiş sonucu seç" sorgusu GERÇEK SQLite üzerinde.
@@ -53,6 +53,24 @@ const listIds = (filters: Parameters<typeof buildItemConditions>[0]): string[] =
   return rows.map((r) => r.id);
 };
 
+describe('planIdChunks — toplu IN yollarının değişken bütçesi', () => {
+  /* Repo sözleşmesi: SQLite bağlı değişken sınırı 999'dur (bkz. importVault,
+     saveItemChunks). "Tüm filtrelenmiş sonucu seç" 1000+ kimlikle bu yolları
+     besler; her parça sınıra sığmalı. */
+  it('400 sınıra göre parçalar; hiçbir parça sınırı aşmaz, sıra korunur', () => {
+    expect(planIdChunks([])).toEqual([]);
+    expect(planIdChunks(['a'])).toEqual([['a']]);
+    const ids400 = Array.from({ length: 400 }, (_, i) => `i${i}`);
+    expect(planIdChunks(ids400)).toEqual([ids400]);
+    expect(planIdChunks([...ids400, 'x'])).toEqual([ids400, ['x']]);
+    const ids1300 = Array.from({ length: 1300 }, (_, i) => `i${i}`);
+    const chunks = planIdChunks(ids1300);
+    expect(chunks).toHaveLength(4); // 400 + 400 + 400 + 100
+    for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(400);
+    expect(chunks.flat()).toEqual(ids1300);
+  });
+});
+
 describe('listItemIds SQL — tüm filtrelenmiş sonuç', () => {
   beforeEach(seed);
 
@@ -83,6 +101,8 @@ describe('listItemIds SQL — tüm filtrelenmiş sonuç', () => {
     const started = performance.now();
     const ids = listIds({ platform: 'youtube' });
     const elapsed = performance.now() - started;
+    // Kapı: 2 sn (plan hedefi). Ölçüm rapora yazılır; IPC eklenince birkaç ms daha olur.
+    console.info(`[bench] listItemIds — 1299 kimlik: ${elapsed.toFixed(1)} ms`);
     expect(ids).toHaveLength(1299); // 99 + 1200
     expect(elapsed).toBeLessThan(2000);
   });

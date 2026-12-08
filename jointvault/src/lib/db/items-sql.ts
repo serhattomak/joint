@@ -36,6 +36,19 @@ export interface ItemFilters {
 export const inPlaceholders = (n: number, start: number): string =>
   Array.from({ length: n }, (_, i) => `$${start + i}`).join(', ');
 
+/**
+ * Toplu IN yollarının parça planlayıcısı: "tüm filtrelenmiş sonucu seç"
+ * 1000+ kimlik getirir ve SQLite'un bağlı değişken sınırına (repo sözleşmesi
+ * 999, bkz. importVault) tek parça takılır. Her parça ≤400 kimlik; +zaman/
+ * +kategori parametresiyle birlikte sınırın yarısında kalınır. Sıra ve
+ * bütünlük korunur (chunks.flat() === girdi).
+ */
+export function planIdChunks<T>(ids: T[], size = 400): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < ids.length; i += size) chunks.push(ids.slice(i, i + size));
+  return chunks;
+}
+
 /** Arama: Türkçe katlama yazma anında yapıldığı için sorgu da aynı fonksiyondan geçer. */
 export const SEARCH_ITEMS_SQL =
   "SELECT * FROM items WHERE deleted_at IS NULL AND search_text LIKE $1 ESCAPE '\\' ORDER BY created_at DESC LIMIT $2";
@@ -168,6 +181,30 @@ export const EMPTY_TRASH_SQL =
 /** Tek kaydı çöpten kalıcı siler; arşivdeki kayda dokunmaz. */
 export const PURGE_ITEM_SQL =
   'DELETE FROM item_chunks_fts WHERE item_id = $1; DELETE FROM items WHERE id = $1 AND deleted_at IS NOT NULL;';
+
+// --- tek kategori yazma yolu ---
+
+/**
+ * Toplu kategori atama: n kimliğin mevcut atamaları silinir, $1 kategorisi
+ * tek başına yazılır (tek transaction; client 400'lük parçalarla çağırır).
+ */
+export const assignCategoryItemsSql = (n: number): string => {
+  const ph = inPlaceholders(n, 2);
+  return `DELETE FROM item_categories WHERE item_id IN (${ph}); ` +
+    `INSERT INTO item_categories (item_id, category_id) SELECT id, $1 FROM items WHERE id IN (${ph});`;
+};
+
+/** Toplu kategori kaldırma: yalnız silme yarısı. */
+export const clearCategoryItemsSql = (n: number): string =>
+  `DELETE FROM item_categories WHERE item_id IN (${inPlaceholders(n, 2)});`;
+
+/**
+ * Normalizasyonun tek kayıt bloğu: mevcut atamaları sil, hedef kategoriyi tek
+ * yaz. Yer tutucular döngüde sıralı bağlanır: `$base` kimlik, `$base+1` kategori.
+ */
+export const normalizeItemSql = (base: number): string =>
+  `DELETE FROM item_categories WHERE item_id = $${base}; ` +
+  `INSERT INTO item_categories (item_id, category_id) VALUES ($${base}, $${base + 1});`;
 
 // --- yumuşak silme (removeItem/removeItems) ---
 

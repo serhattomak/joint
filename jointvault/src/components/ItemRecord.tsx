@@ -80,6 +80,7 @@ import { scrapeAndStoreArticle } from '@/lib/scraper';
 import { useComponentInstaller } from '@/components/ComponentInstaller';
 import { useNotice } from '@/components/ui/notice';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
+import { recordDirty } from '@/lib/record-dirty';
 import { describeError } from '@/lib/errors';
 
 interface ItemRecordProps {
@@ -133,6 +134,8 @@ export function ItemRecord({
   /* Tek kategori sözleşmesi: kaydın TEK kategorisi id olarak tutulur;
      boş dize = kategori yok. Adlar yalnızca seçenek etiketinde yaşar. */
   const [category, setCategory] = useState<string>('');
+  /* Kaydet kapısının karşılaştırma zemini: kayıtla birlikte yüklenen değer. */
+  const [initialCategory, setInitialCategory] = useState<string>('');
   const [allCategories, setAllCategories] = useState<Category[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [quality, setQuality] = useState<DownloadQuality>(() => getDefaultQuality());
@@ -190,7 +193,11 @@ export function ItemRecord({
     void listCollections().then(setCollections);
     void listCategories().then(setAllCategories);
     void getTagsForItem(item.id).then((ts) => setTags(ts.map((t) => t.name)));
-    void getCategoriesForItem(item.id).then((cs) => setCategory(cs[0]?.id ?? ''));
+    void getCategoriesForItem(item.id).then((cs) => {
+      const id = cs[0]?.id ?? '';
+      setCategory(id);
+      setInitialCategory(id);
+    });
     void getArticleForItem(item.id).then(setArticle);
     setAnalysis(null);
     setAnalyzing(false);
@@ -389,11 +396,19 @@ export function ItemRecord({
     setTimeout(() => setRecipeCopied(false), 2000);
   };
 
-  const dirty =
-    title.trim() !== (item.title ?? '') ||
-    note.trim() !== (item.note ?? '') ||
-    (collectionId || null) !== item.collection_id ||
-    favorite !== item.favorite;
+  /* Kaydet kapısı: alanlardan HERHANGİ BİRİ yüklendiği halinden farklıysa
+     kayıt kirli — kategori de dahil (I-1: eskiden yalnız kategori seçilince
+     düğme kapalı kalırdı ve seçim sessizçe kaybolurdu). */
+  const dirty = recordDirty(
+    { title, note, collectionId, favorite, category },
+    {
+      title: item.title ?? '',
+      note: item.note ?? '',
+      collectionId: item.collection_id ?? '',
+      favorite: item.favorite,
+      category: initialCategory,
+    },
+  );
 
   const save = async (): Promise<void> => {
     setBusy(true);

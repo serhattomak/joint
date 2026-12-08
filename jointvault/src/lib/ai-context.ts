@@ -94,15 +94,18 @@ export function normalizeVaultQuery(raw: unknown): VaultQuery {
 export async function buildVaultSummary(): Promise<string> {
   const db = await getDb();
 
+  /* Çöp kutusundaki kayıt asistan özetine de sızamaz: prompt'a enjekte edilen
+     sayılar istatistik ekranıyla aynı kaynağı okur (I-3; DESIGN · çöp
+     normal yollarda görünmez). */
   const platformRows = await db.select<{ platform: string; n: number }[]>(
-    'SELECT platform, COUNT(*) AS n FROM items GROUP BY platform ORDER BY n DESC',
+    'SELECT platform, COUNT(*) AS n FROM items WHERE deleted_at IS NULL GROUP BY platform ORDER BY n DESC',
   );
   const total = platformRows.reduce((sum, r) => sum + r.n, 0);
   const [favRow] = await db.select<{ n: number }[]>(
-    'SELECT COUNT(*) AS n FROM items WHERE favorite = 1',
+    'SELECT COUNT(*) AS n FROM items WHERE deleted_at IS NULL AND favorite = 1',
   );
   const [localRow] = await db.select<{ n: number }[]>(
-    'SELECT COUNT(*) AS n FROM items WHERE local_path IS NOT NULL',
+    'SELECT COUNT(*) AS n FROM items WHERE deleted_at IS NULL AND local_path IS NOT NULL',
   );
 
   // Taksonomi SAYIYA göre sıralanır ve tamamı görünür: kullanıcı "X kategorisinde
@@ -215,7 +218,10 @@ export async function loadTaxonomy(): Promise<VaultTaxonomy> {
   const [cats, tags, platRows] = await Promise.all([
     listCategories(),
     listTags(),
-    db.select<{ platform: string }[]>('SELECT DISTINCT platform FROM items'),
+    // Silinmiş kaydın platformu niyet eşleşmesine sızmasın (I-3).
+    db.select<{ platform: string }[]>(
+      'SELECT DISTINCT platform FROM items WHERE deleted_at IS NULL',
+    ),
   ]);
   return {
     categories: cats.map((c) => c.name),

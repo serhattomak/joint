@@ -1556,7 +1556,10 @@ pub(crate) async fn archive_item(
     source: &str,
 ) -> Result<String, String> {
     let url = format!("telefon://dosya/{hash}");
-    if let Some(row) = sqlx::query("SELECT id FROM items WHERE url = ? LIMIT 1")
+    /* Çöpe taşınmış (yumuşak silinmiş) satır tekilleştirmeye GİRMEZ: girerse
+       yeni dosya diske yazılır ama kaydı açılmaz (yetim dosya) ve satır bayat
+       local_path taşır (I-2). */
+    if let Some(row) = sqlx::query("SELECT id FROM items WHERE url = ? AND deleted_at IS NULL LIMIT 1")
         .bind(&url)
         .fetch_optional(pool)
         .await
@@ -2268,7 +2271,7 @@ async fn db_taxonomy(pool: &sqlx::SqlitePool) -> Result<Value, String> {
     let counts = sqlx::query(
         "SELECT ic.category_id AS id, COUNT(*) AS n FROM item_categories ic \
          JOIN items i ON i.id = ic.item_id \
-         WHERE i.local_path IS NOT NULL AND i.local_path <> '' \
+         WHERE i.local_path IS NOT NULL AND i.local_path <> '' AND i.deleted_at IS NULL \
          GROUP BY ic.category_id",
     )
     .fetch_all(pool)
@@ -2304,7 +2307,7 @@ async fn db_taxonomy(pool: &sqlx::SqlitePool) -> Result<Value, String> {
     let rows = sqlx::query(
         "SELECT c.id, c.name, (SELECT COUNT(*) FROM items i \
          WHERE i.collection_id = c.id AND i.local_path IS NOT NULL \
-         AND i.local_path <> '') AS n \
+         AND i.local_path <> '' AND i.deleted_at IS NULL) AS n \
          FROM collections c ORDER BY c.name COLLATE NOCASE",
     )
     .fetch_all(pool)
@@ -2387,9 +2390,10 @@ async fn db_library(
     offset: i64,
     limit: i64,
 ) -> Result<Vec<LibraryRow>, String> {
+    // Silinmiş kayıt (çöp) telefona da sızmaz: masaüstü ile aynı görünürlük (I-2).
     let mut sql = String::from(
         "SELECT i.id, i.title, i.local_path, i.created_at FROM items i \
-         WHERE i.local_path IS NOT NULL AND i.local_path <> ''",
+         WHERE i.local_path IS NOT NULL AND i.local_path <> '' AND i.deleted_at IS NULL",
     );
     let mut binds: Vec<String> = Vec::new();
     if let Some(q) = filter.q.as_deref() {
@@ -2510,7 +2514,8 @@ async fn db_library_detail(
     let Some(row) = sqlx::query(
         "SELECT i.id, i.url, i.title, i.note, i.platform, i.thumbnail, i.collection_id, \
          i.local_path, i.source, i.created_at, i.updated_at, c.name AS collection_name \
-         FROM items i LEFT JOIN collections c ON c.id = i.collection_id WHERE i.id = ?",
+         FROM items i LEFT JOIN collections c ON c.id = i.collection_id \
+         WHERE i.id = ? AND i.deleted_at IS NULL",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -3509,8 +3514,9 @@ mod tests {
         assert_eq!(query_token(&params), Some("abc"), "medya token'ı kırpılır");
     }
 
-    #[tokio::test]
-    async fn archive_dedupes_same_content_and_keeps_one_row() {
+    /// Birim testi göç beklemeden çalışır: items tablosu üretim şemasının
+    /// relevant kolonlarını taşır (göç 13 sonrası `deleted_at` dahil).
+    async fn test_pool() -> sqlx::SqlitePool {
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -3520,11 +3526,18 @@ mod tests {
             "CREATE TABLE items (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT, \
              platform TEXT NOT NULL DEFAULT 'other', search_text TEXT, collection_id TEXT, \
              local_path TEXT, download_status TEXT NOT NULL DEFAULT 'none', source TEXT, \
+             deleted_at TEXT, \
              created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')",
         )
         .execute(&pool)
         .await
         .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn archive_dedupes_same_content_and_keeps_one_row() {
+        let pool = test_pool().await;
 
         let first = archive_item(
             &pool,
@@ -3564,5 +3577,53 @@ mod tests {
         .await
         .unwrap();
         assert_ne!(first, other, "farklı içerik ayrı kayıt");
+    }
+
+    #[tokio::test]
+    async fn archive_item_ignores_trashed_rows_for_dedup() {
+        /* I-2: masaüstünde çöpe taşınmış URL telefonda yeniden yüklenince
+           çöpteki SATIRA yakalanmamalı — yakalanırsa yeni dosya diske yazılır
+           ama kaydı açılmaz (yetim dosya) ve satır bayat local_path taşır. */
+        let pool = test_pool().await;
+        let first = archive_item(
+            &pool,
+            "hash-a",
+            "video",
+            "C:\\Telefon\\video.mp4",
+            None,
+            "telefon:test",
+        )
+        .await
+        .unwrap();
+        // Masaüstünde çöpe taşınır (yumuşak silme).
+        sqlx::query("UPDATE items SET deleted_at = '2026-12-01T10:00:00.000Z' WHERE id = ?")
+            .bind(&first)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let fresh = archive_item(
+            &pool,
+            "hash-a",
+            "video (yeniden)",
+            "C:\\Telefon\\video (yeniden).mp4",
+            None,
+            "telefon:test",
+        )
+        .await
+        .unwrap();
+        assert_ne!(first, fresh, "çöpteki satır tekilleştirmeye girmemeli");
+        let trashed: Option<String> =
+            sqlx::query_scalar("SELECT deleted_at FROM items WHERE id = ?")
+                .bind(&first)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(trashed.is_some(), "çöpteki satır yerinde kalmalı");
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 2, "aynı içerik çöpteyken YENİ kayıt açılmalı");
     }
 }
