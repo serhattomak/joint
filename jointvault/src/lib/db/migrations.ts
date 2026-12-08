@@ -254,6 +254,38 @@ export const MIGRATIONS: Migration[] = [
     ],
     ignore: /duplicate column name/i,
   },
+  {
+    version: 17,
+    description: 'medya iş geçmişi: tür, girdiler, ayarlar, süre',
+    // Tek tablo (`conversion_jobs`) medya işi geçmişidir: dönüştürme, PDF araçları
+    // ve Araçlar aynı satır dilini paylaşır. İkinci bir tablo/görünüm yok.
+    // CREATE IF NOT EXISTS: bozuk/yarım arşivde tablo yoksa göç düşmesin;
+    // varsa ALTER'ler kolonları ekler (duplicate hataları yok sayılır).
+    statements: [
+      `CREATE TABLE IF NOT EXISTS conversion_jobs (
+        id TEXT PRIMARY KEY,
+        input_path TEXT NOT NULL,
+        output_paths_json TEXT NOT NULL DEFAULT '[]',
+        target TEXT NOT NULL,
+        source_kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        error_message TEXT,
+        size_bytes INTEGER,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+        finished_at TEXT,
+        job_kind TEXT NOT NULL DEFAULT 'convert',
+        inputs_json TEXT NOT NULL DEFAULT '[]',
+        settings_json TEXT NOT NULL DEFAULT '{}',
+        duration_ms INTEGER
+      )`,
+      "ALTER TABLE conversion_jobs ADD COLUMN job_kind TEXT NOT NULL DEFAULT 'convert'",
+      "ALTER TABLE conversion_jobs ADD COLUMN inputs_json TEXT NOT NULL DEFAULT '[]'",
+      "ALTER TABLE conversion_jobs ADD COLUMN settings_json TEXT NOT NULL DEFAULT '{}'",
+      'ALTER TABLE conversion_jobs ADD COLUMN duration_ms INTEGER NULL',
+      'CREATE INDEX IF NOT EXISTS idx_conversion_jobs_kind_created ON conversion_jobs(job_kind, created_at)',
+    ],
+    ignore: /duplicate column name/i,
+  },
 ];
 
 /** Sürümü `current` olan bir arşivden sonra uygulanacak göçleri sırayla döndürür. */

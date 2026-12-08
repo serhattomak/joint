@@ -137,7 +137,7 @@ export interface ItemArticle {
 
 export type ConversionStatus = 'done' | 'error' | 'cancelled';
 
-/** Dönüşüm geçmişi satırı (migration 10). */
+/** Dönüşüm/araç işi geçmişi satırı (migration 10 + 17). */
 export interface ConversionJobRow {
   id: string;
   input_path: string;
@@ -149,4 +149,10 @@ export interface ConversionJobRow {
   size_bytes: number | null;
   created_at: string;
   finished_at: string | null;
+  /** Medya işi türü: convert | pdf | merge | silence | gif | embed | extract | transcribe */
+  job_kind: string;
+  /** Çok girdili işlerde tam kaynak listesi (boşsa input_path tek kaynaktır). */
+  inputs: string[];
+  settings: Record<string, unknown>;
+  duration_ms: number | null;
 }

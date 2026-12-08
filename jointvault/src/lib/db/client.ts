@@ -5,6 +5,7 @@ import { createRetryCache } from '../retry-cache';
 import { runAtomic } from './atomic';
 import { planCategoryNormalization, type CategoryAssignment } from '../category-depth';
 import { depthOf as depthOfTree } from '../taxonomy-tree';
+import { historyKindFilter, parseJobSettings, parseJobStringArray } from '../media-jobs';
 import {
   EMPTY_TRASH_SQL,
   PURGE_ITEM_SQL,
@@ -2087,30 +2088,31 @@ export interface NewConversionJob {
   status: 'done' | 'error' | 'cancelled';
   error?: string | null;
   sizeBytes?: number | null;
+  /** İş türü; verilmezse eski çağıranlar için dönüştürme sayılır. */
+  kind?: string;
+  /** Çok girdili işlerde tam kaynak listesi. */
+  inputs?: string[];
+  settings?: Record<string, unknown>;
+  durationMs?: number | null;
 }
 
-type ConversionJobDbRow = Omit<ConversionJobRow, 'output_paths'> & {
+type ConversionJobDbRow = Omit<ConversionJobRow, 'output_paths' | 'inputs' | 'settings'> & {
   output_paths_json: string;
+  inputs_json: string;
+  settings_json: string;
 };
-
-function parseOutputPaths(raw: string): string[] {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === 'string')
-      : [];
-  } catch {
-    return [];
-  }
-}
 
 export async function recordConversionJob(job: NewConversionJob): Promise<void> {
   const db = await getDb();
   const timestamp = now();
+  const inputs =
+    job.inputs?.filter((path) => path.trim().length > 0) ??
+    (job.inputPath.trim() ? [job.inputPath] : []);
   await db.execute(
     `INSERT OR REPLACE INTO conversion_jobs
-      (id, input_path, output_paths_json, target, source_kind, status, error_message, size_bytes, created_at, finished_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      (id, input_path, output_paths_json, target, source_kind, status, error_message, size_bytes,
+       created_at, finished_at, job_kind, inputs_json, settings_json, duration_ms)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
     [
       job.id,
       job.inputPath,
@@ -2122,27 +2124,43 @@ export async function recordConversionJob(job: NewConversionJob): Promise<void> 
       job.sizeBytes ?? null,
       timestamp,
       timestamp,
+      job.kind ?? 'convert',
+      JSON.stringify(inputs),
+      JSON.stringify(job.settings ?? {}),
+      job.durationMs ?? null,
     ],
   );
 }
 
-export async function listConversionHistory(limit = 50): Promise<ConversionJobRow[]> {
+export async function listConversionHistory(
+  limit = 50,
+  kinds?: string[],
+): Promise<ConversionJobRow[]> {
   const db = await getDb();
+  const filter = historyKindFilter(kinds, 2);
   const rows = await db.select<ConversionJobDbRow[]>(
     `SELECT id, input_path, output_paths_json, target, source_kind, status,
-            error_message, size_bytes, created_at, finished_at
-       FROM conversion_jobs
+            error_message, size_bytes, created_at, finished_at,
+            job_kind, inputs_json, settings_json, duration_ms
+       FROM conversion_jobs${filter.clause}
       ORDER BY created_at DESC
       LIMIT $1`,
-    [Math.max(1, Math.min(200, Math.floor(limit)))],
+    [Math.max(1, Math.min(200, Math.floor(limit))), ...filter.params],
   );
-  return rows.map((row) => ({
-    ...row,
-    output_paths: parseOutputPaths(row.output_paths_json),
-  }));
+  return rows.map((row) => {
+    const output_paths = parseJobStringArray(row.output_paths_json);
+    const inputs = parseJobStringArray(row.inputs_json);
+    return {
+      ...row,
+      output_paths,
+      inputs: inputs.length > 0 ? inputs : row.input_path ? [row.input_path] : [],
+      settings: parseJobSettings(row.settings_json),
+    };
+  });
 }
 
-export async function clearConversionHistory(): Promise<void> {
+export async function clearConversionHistory(kinds?: string[]): Promise<void> {
   const db = await getDb();
-  await db.execute('DELETE FROM conversion_jobs');
+  const filter = historyKindFilter(kinds, 1);
+  await db.execute(`DELETE FROM conversion_jobs${filter.clause}`, filter.params);
 }

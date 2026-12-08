@@ -180,6 +180,39 @@ describe('runMigrations — eski (sürümsüz) arşiv', () => {
   });
 });
 
+describe('runMigrations — göç 17 (medya işi türü/ayar/süre)', () => {
+  it('eski dönüşüm satırını korur, yeni kolonlara varsayılan yazar', async () => {
+    // Arrange: 16 sürümündeki arşiv + bir dönüşüm satırı
+    const db = new DatabaseSync(':memory:');
+    const exec = sqliteExecutor(db);
+    await runMigrations(
+      exec,
+      MIGRATIONS.filter((migration) => migration.version <= 16),
+    );
+    db.exec(
+      `INSERT INTO conversion_jobs
+        (id, input_path, output_paths_json, target, source_kind, status, created_at)
+       VALUES ('j1', 'C:\\a.mp4', '["C:\\a-mp4.mp4"]', 'mp4', 'video', 'done', '2026-01-01T00:00:00.000Z')`,
+    );
+
+    // Act
+    await runMigrations(exec);
+    const row = db
+      .prepare(
+        'SELECT job_kind, inputs_json, settings_json, duration_ms FROM conversion_jobs WHERE id = ?',
+      )
+      .get('j1');
+
+    // Assert
+    expect(row).toEqual({
+      job_kind: 'convert',
+      inputs_json: '[]',
+      settings_json: '{}',
+      duration_ms: null,
+    });
+  });
+});
+
 describe('runMigrations — göç 8 (kategori hiyerarşisi)', () => {
   it('mevcut kategorileri ve item bağlarını KORUR', async () => {
     /* Hiyerarşi eklemek veri kaybettirmemeli; `item_categories` satırları
@@ -308,7 +341,7 @@ describe('runMigrations — göç 13 (yumuşak silme)', () => {
     const result = await runMigrations(sqliteExecutor(db));
 
     // Assert: göç 13 ve sonrası uygulanmış; kolon ve indeks gelmiş; satır duruyor.
-    expect(result.applied).toEqual([13, 14, 15, 16]);
+    expect(result.applied).toEqual([13, 14, 15, 16, 17]);
     expect(itemColumns(db)).toContain('deleted_at');
     const indexes = db
       .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_items_deleted_at'")
@@ -475,7 +508,7 @@ describe('runMigrations — göç 16 (koleksiyon meta + akıllı koleksiyon)', (
     const result = await runMigrations(sqliteExecutor(db));
 
     // Assert
-    expect(result.applied).toEqual([16]);
+    expect(result.applied).toEqual([16, 17]);
     const columns = db
       .prepare("SELECT name FROM pragma_table_info('collections')")
       .all()
