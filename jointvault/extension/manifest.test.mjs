@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   EXTENSION_FILES,
+  readCargoLockAppVersion,
   readProjectVersions,
   validateManifest,
   versionSyncErrors,
@@ -59,6 +60,12 @@ describe('mağaza manifesti', () => {
     });
     expect(versionSyncErrors(manifest.version, versions)).toEqual([]);
     expect(versionSyncErrors('9.9.9', versions).length).toBe(3);
+  });
+
+  it('Cargo.lock app sürümü de manifest ile aynı', () => {
+    expect(readCargoLockAppVersion(fileURLToPath(new URL('..', import.meta.url)))).toBe(
+      manifest.version,
+    );
   });
 
   it('paket yalnız çalışma zamanı dosyalarını taşır', () => {

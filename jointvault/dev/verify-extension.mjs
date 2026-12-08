@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   EXTENSION_FILES,
   checkJsSyntax,
+  readCargoLockAppVersion,
   readProjectVersions,
   validateManifest,
   versionSyncErrors,
@@ -18,9 +19,16 @@ const extensionDir = path.join(root, 'extension');
 const manifest = JSON.parse(readFileSync(path.join(extensionDir, 'manifest.json'), 'utf8'));
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 
+const lockVersion = readCargoLockAppVersion(root);
+
 const errors = [
   ...validateManifest(manifest, { packageVersion: pkg.version, extensionDir }),
   ...versionSyncErrors(manifest.version, readProjectVersions(root)),
+  ...(lockVersion === manifest.version
+    ? []
+    : [
+        `Cargo.lock app sürümü (${lockVersion ?? 'bulunamadı'}) manifest sürümüyle (${manifest.version}) eşit değil`,
+      ]),
   ...checkJsSyntax(extensionDir),
 ];
 

@@ -163,6 +163,21 @@ export function readProjectVersions(root) {
   };
 }
 
+/**
+ * `Cargo.lock` içindeki `name = "app"` paketinin sürümü. Cargo kilidi ayrı bir
+ * dosya olduğu için sürüm kayması burada yakalanır; bulunamazsa `null`.
+ */
+export function readCargoLockAppVersion(root) {
+  const lock = readFileSync(path.join(root, 'src-tauri', 'Cargo.lock'), 'utf8');
+  const lines = lock.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i] === 'name = "app"') {
+      return lines[i + 1]?.match(/^version = "([^"]+)"$/)?.[1] ?? null;
+    }
+  }
+  return null;
+}
+
 /** Dört sürüm aynı mı? Hata listesi döner. */
 export function versionSyncErrors(manifestVersion, versions) {
   const errors = [];
