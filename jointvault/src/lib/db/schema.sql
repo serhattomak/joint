@@ -3,6 +3,12 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS collections (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  -- Koleksiyon künyesi: açıklama, kapak (koleksiyondaki bir kayıt veya URL)
+  -- ve elle sıra. Göç 16 mevcut arşivlere bu kolonları ekler.
+  description TEXT NULL,
+  cover_item_id TEXT NULL REFERENCES items(id) ON DELETE SET NULL,
+  cover_url TEXT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
   user_id TEXT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -72,6 +78,17 @@ CREATE TABLE IF NOT EXISTS item_categories (
 CREATE TABLE IF NOT EXISTS phone_uploads (
   content_hash TEXT PRIMARY KEY,
   item_id TEXT NOT NULL
+);
+
+-- Akıllı koleksiyon: arşivde yürürlükteki filtre + sıralamanın adlandırılmış
+-- kaydı. filter_json sürümlüdür (v1); bozuk kayıt okunamaz sayılır, uygulama
+-- düşmez. Göç 16 mevcut arşivlere bu tabloyu ekler.
+CREATE TABLE IF NOT EXISTS smart_collections (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  filter_json TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 -- Indeksler. Olculdu: dev/bench-items-query.mjs

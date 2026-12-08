@@ -71,6 +71,7 @@ describe('initDb şema yolu', () => {
       'item_tags',
       'items',
       'phone_uploads',
+      'smart_collections',
       'tags',
     ]);
   });
@@ -112,6 +113,20 @@ describe('initDb şema yolu', () => {
     expect(cols).toContain('duration_ms');
   });
 
+  it('collections kapak, açıklama ve sıra kolonlarını taşır', () => {
+    const db = new DatabaseSync(':memory:');
+    for (const sql of splitSqlStatements(SCHEMA_SQL)) db.exec(sql);
+    const cols = db
+      .prepare("SELECT name FROM pragma_table_info('collections')")
+      .all()
+      .map((row) => String((row as { name: unknown }).name));
+
+    expect(cols).toContain('description');
+    expect(cols).toContain('cover_item_id');
+    expect(cols).toContain('cover_url');
+    expect(cols).toContain('position');
+  });
+
   it('parça sayısı tam beklenen değerde kalır (sessiz bölünme koruması)', () => {
     /* Bir yorumdaki ';' parçayı ortadan keserse sayı DÜŞER ve bu test haber verir.
        Şema bilinçli değişirse sayı da bilinçli güncellenir — değişim dedektörü. */
@@ -120,7 +135,7 @@ describe('initDb şema yolu', () => {
     // Act
     const statementCount = splitSqlStatements(SCHEMA_SQL).length;
 
-    // Assert — indeks göç 13'te yaşar; şema phone_uploads tablosu kazandı.
-    expect(statementCount).toBe(27);
+    // Assert — indeks göç 13'te yaşar; şema smart_collections tablosunu kazandı.
+    expect(statementCount).toBe(28);
   });
 });

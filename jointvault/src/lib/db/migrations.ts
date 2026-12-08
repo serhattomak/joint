@@ -216,6 +216,44 @@ export const MIGRATIONS: Migration[] = [
        WHERE url LIKE 'telefon://dosya/%' AND deleted_at IS NULL`,
     ],
   },
+  {
+    version: 16,
+    description: 'koleksiyon meta + akıllı koleksiyon',
+    // Taze arşivde göç 1 şemayı kolonlarla kurar; ALTER'ler "duplicate
+    // column" görüp yok sayılır (R1). Sıra geri doldurması mevcut görünümü
+    // korur: en yeni koleksiyon 0, sonrakiler artan.
+    statements: [
+      // Eksik tablo taşıyan bozuk arşivde göç düşmesin; normal arşivde no-op.
+      `CREATE TABLE IF NOT EXISTS collections (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NULL,
+        cover_item_id TEXT NULL REFERENCES items(id) ON DELETE SET NULL,
+        cover_url TEXT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        user_id TEXT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      )`,
+      'ALTER TABLE collections ADD COLUMN description TEXT NULL',
+      'ALTER TABLE collections ADD COLUMN cover_item_id TEXT NULL REFERENCES items(id) ON DELETE SET NULL',
+      'ALTER TABLE collections ADD COLUMN cover_url TEXT NULL',
+      'ALTER TABLE collections ADD COLUMN position INTEGER NOT NULL DEFAULT 0',
+      `CREATE TABLE IF NOT EXISTS smart_collections (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        filter_json TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      )`,
+      `UPDATE collections SET position = (
+        SELECT COUNT(*) FROM collections c2
+        WHERE c2.created_at > collections.created_at
+           OR (c2.created_at = collections.created_at AND c2.id < collections.id)
+      )`,
+    ],
+    ignore: /duplicate column name/i,
+  },
 ];
 
 /** Sürümü `current` olan bir arşivden sonra uygulanacak göçleri sırayla döndürür. */

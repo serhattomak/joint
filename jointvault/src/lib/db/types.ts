@@ -3,7 +3,21 @@
 export interface Collection {
   id: string;
   name: string;
+  /** Koleksiyon künyesi: açıklama, kapak ve elle sıra (göç 16). */
+  description: string | null;
+  cover_item_id: string | null;
+  cover_url: string | null;
+  position: number;
   user_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Akıllı koleksiyon satırı: filter_json sürümlü ve doğrulanmış olarak çözülür. */
+export interface SmartCollection {
+  id: string;
+  name: string;
+  filter_json: string;
   created_at: string;
   updated_at: string;
 }

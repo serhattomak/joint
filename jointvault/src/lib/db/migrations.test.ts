@@ -308,7 +308,7 @@ describe('runMigrations — göç 13 (yumuşak silme)', () => {
     const result = await runMigrations(sqliteExecutor(db));
 
     // Assert: göç 13 ve sonrası uygulanmış; kolon ve indeks gelmiş; satır duruyor.
-    expect(result.applied).toEqual([13, 14, 15]);
+    expect(result.applied).toEqual([13, 14, 15, 16]);
     expect(itemColumns(db)).toContain('deleted_at');
     const indexes = db
       .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_items_deleted_at'")
@@ -436,6 +436,74 @@ describe('runMigrations — göç 15 (telefon içerik tekilleştirme)', () => {
     const rows = db.prepare('SELECT content_hash, item_id FROM phone_uploads').all();
     expect(rows).toEqual([{ content_hash: 'hash-a', item_id: 'i1' }]);
     expect(db.prepare('SELECT COUNT(*) AS n FROM items').get()).toEqual({ n: 2 });
+  });
+});
+
+describe('runMigrations — göç 16 (koleksiyon meta + akıllı koleksiyon)', () => {
+  /** Göç 16 ÖNCESİ: collections eski kolonlarda, smart_collections yok. */
+  const dbAtVersion15 = (): DatabaseSync => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE items (
+      id TEXT PRIMARY KEY,
+      url TEXT NOT NULL,
+      platform TEXT NOT NULL DEFAULT 'other',
+      created_at TEXT,
+      updated_at TEXT
+    )`);
+    db.exec(`CREATE TABLE collections (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      user_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+    db.exec('PRAGMA user_version = 15');
+    return db;
+  };
+
+  it('kolonları ekler, akıllı tabloyu kurar ve sırayı geri doldurur', async () => {
+    // Arrange
+    const db = dbAtVersion15();
+    db.exec(
+      "INSERT INTO collections (id, name, created_at, updated_at) VALUES ('c-old','Eski','2026-01-01','2026-01-01')",
+    );
+    db.exec(
+      "INSERT INTO collections (id, name, created_at, updated_at) VALUES ('c-new','Yeni','2026-02-01','2026-02-01')",
+    );
+
+    // Act
+    const result = await runMigrations(sqliteExecutor(db));
+
+    // Assert
+    expect(result.applied).toEqual([16]);
+    const columns = db
+      .prepare("SELECT name FROM pragma_table_info('collections')")
+      .all()
+      .map((row) => String((row as { name: unknown }).name));
+    expect(columns).toEqual(
+      expect.arrayContaining(['description', 'cover_item_id', 'cover_url', 'position']),
+    );
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='smart_collections'")
+      .all();
+    expect(tables).toHaveLength(1);
+    const positions = db.prepare('SELECT id, position FROM collections ORDER BY position').all();
+    expect(positions).toEqual([
+      { id: 'c-new', position: 0 },
+      { id: 'c-old', position: 1 },
+    ]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM collections').get()).toEqual({ n: 2 });
+  });
+
+  it('taze arşivde (kolonlar göç 1 ile gelmişse) hata vermez', async () => {
+    const db = new DatabaseSync(':memory:');
+    const result = await runMigrations(sqliteExecutor(db));
+    expect(result.to).toBe(LATEST);
+    const columns = db
+      .prepare("SELECT name FROM pragma_table_info('collections')")
+      .all()
+      .map((row) => String((row as { name: unknown }).name));
+    expect(columns).toContain('cover_item_id');
   });
 });
 

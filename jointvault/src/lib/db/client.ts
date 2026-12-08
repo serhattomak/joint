@@ -465,7 +465,17 @@ export async function setDownloadState(
 
 export async function createCollection(name: string, user_id: string | null = null): Promise<Collection> {
   const db = await getDb();
-  const row: Collection = { id: crypto.randomUUID(), name, user_id, created_at: now(), updated_at: now() };
+  const row: Collection = {
+    id: crypto.randomUUID(),
+    name,
+    description: null,
+    cover_item_id: null,
+    cover_url: null,
+    position: 0,
+    user_id,
+    created_at: now(),
+    updated_at: now(),
+  };
   await db.execute('INSERT INTO collections (id, name, user_id, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)', [
     row.id,
     row.name,
