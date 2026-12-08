@@ -316,6 +316,25 @@ Segment dili: `rounded-lg border border-border bg-card/60 p-0.5`; aktif öğe
 - "Tümü" sidebar öğesi **arşiv açık olduğu sürece** aktiftir; ayrımı sekmeler verir.
 - Bir kayıt grubunu daraltmak (platform, koleksiyon, kategori, etiket) **filtredir**, kapsam değil.
 
+## Çöp ve geri alma (bağlayıcı)
+
+Silme geri alınabilir: kayıt silmek onu **Çöp**'e taşır (`items.deleted_at`),
+diskteki dosyaya dokunmaz. Çöp, arşiv grubunda ayrı bir tam-sayfadır
+(`PageSurface`): satırında başlık, platform, silinme zamanı (mono `data-num`) ·
+"Geri al" · onaylı "Kalıcı sil"; sayfa başlığında onaylı "Çöpü boşalt".
+
+- Geri alma tek yerden yürür: silme sonrası `Notice` içindeki "Geri al".
+  İkinci bir geri alma sözlüğü açılmaz.
+- Çöp yalnız elle boşaltılır; otomatik 30 gün temizliği yok (veri kaybı riski
+  taşır, bilinçli karar).
+- Kalıcı silme yalnız çöpten ve yalnız onaylıdır; arşivdeki (silinmemiş) kayda
+  kalıcı silme uygulanamaz.
+- Dosya silme kayıt silmeden ayrıdır ve geri alınamaz: kayıt geri gelse de dosya
+  geri gelmez — bildirim bunu açıkça söyler.
+- Silinmiş kayıt normal yollardan görünmez: arama, defter, istatistik, koleksiyon
+  sayımı ve toplu seçim hep `deleted_at IS NULL` okur; gören yalnız çöp
+  sayfasıdır.
+
 ## Filtre paneli
 
 Seçim tek bir **`Filtrele`** düğmesinden yapılır; ama **yürürlükteki kurallar gizlenmez**.
@@ -650,6 +669,7 @@ Arayüzün sözlüğü Türkçedir ve tekildir; eşanlamlı ikinci bir sözcük 
 | Yerel medyayı işleyen araçlar bölümü | **Araçlar** |
 | Yerel yapay zekâ sohbeti | **Asistan** |
 | Kategorilere göre derlenmiş okunabilir derlem | **Defter** |
+| Silinmiş kayıtların beklediği sayfa | **Çöp** |
 
 "Kasa", "fiş", "araç kutusu", "yer imi", "gönderi" kullanılmaz. Defter birimleri: kategori başına bir **sayfa**; ikinci bir eşanlamlı ("bölüm", "kale") girmez. Kategori hiyerarşisinde "üst/alt" denir; "ana kategori", "bölüm", "klasör" girmez.
 

@@ -9,11 +9,23 @@ import {
   RefreshCw,
   Settings,
   Sparkles,
+  Trash2,
   Wrench,
 } from 'lucide-react';
 import { getAiStatus, useAiWarmupStatus } from '@/lib/ai';
 
-export type SidebarView = 'all' | 'notebook' | 'sync' | 'downloads' | 'collections' | 'converter' | 'toolbox' | 'stats' | 'ai' | 'settings';
+export type SidebarView =
+  | 'all'
+  | 'notebook'
+  | 'sync'
+  | 'downloads'
+  | 'collections'
+  | 'converter'
+  | 'toolbox'
+  | 'stats'
+  | 'ai'
+  | 'settings'
+  | 'trash';
 
 interface SidebarProps {
   view: SidebarView;
@@ -62,6 +74,7 @@ function useNavEntries(props: SidebarProps): NavEntry[] {
     { key: 'all', label: 'Tümü', icon: <LayoutGrid />, active: homeActive, run: props.onHome, group: 'arşiv' },
     viewBtn('collections', <FolderKanban />, 'Koleksiyonlar', 'arşiv'),
     viewBtn('notebook', <BookMarked />, 'Defter', 'arşiv'),
+    viewBtn('trash', <Trash2 />, 'Çöp', 'arşiv'),
     viewBtn('downloads', <Download />, 'İndirme Yöneticisi', 'araclar'),
     viewBtn('sync', <RefreshCw />, 'Eşitleme', 'araclar'),
     viewBtn('converter', <Clapperboard />, 'Dönüştürücü', 'araclar'),

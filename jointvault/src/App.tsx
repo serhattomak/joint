@@ -56,6 +56,7 @@ const SubtitleTool = lazy(() => import('@/components/SubtitleTool').then((m) => 
 const ToolboxHub = lazy(() => import('@/components/ToolboxHub').then((m) => ({ default: m.ToolboxHub })));
 const ItemRecord = lazy(() => import('@/components/ItemRecord').then((m) => ({ default: m.ItemRecord })));
 const MediaPlayerModal = lazy(() => import('@/components/MediaPlayerModal').then((m) => ({ default: m.MediaPlayerModal })));
+const TrashView = lazy(() => import('@/components/TrashView').then((m) => ({ default: m.TrashView })));
 
 // ponytail: no node:path in bundle — basename via string split.
 function basename(p: string): string {
@@ -78,7 +79,8 @@ type AppRoute =
   | 'notebook'
   | 'converter'
   | 'toolbox'
-  | 'stats';
+  | 'stats'
+  | 'trash';
 
 function App() {
   const [query, setQuery] = useState('');
@@ -293,6 +295,7 @@ function App() {
   };
   const openStats = (): void => openRoute('stats');
   const openNotebook = (): void => openRoute('notebook');
+  const openTrash = (): void => openRoute('trash');
 
   const goFavorites = (): void => {
     leaveViews();
@@ -402,6 +405,7 @@ function App() {
     else if (d === 'ai') openAi();
     else if (d === 'settings') openSettings();
     else if (d === 'notebook') openNotebook();
+    else if (d === 'trash') openTrash();
     else showAll();
   };
 
@@ -506,6 +510,7 @@ function App() {
       else if (v === 'settings') openSettings();
       else if (v === 'collections') openCollections();
       else if (v === 'notebook') openNotebook();
+      else if (v === 'trash') openTrash();
       else if (v === 'downloads') goDownloads();
       else if (v === 'converter') openConverter();
       else if (v === 'toolbox') openToolbox();
@@ -692,6 +697,10 @@ function App() {
                     onOpenItem={(item) => openRecord(item, 'detail')}
                     onOpenSettings={() => openSettings('ai')}
                   />
+                </div>
+              ) : route === 'trash' ? (
+                <div className="min-w-0 flex-1">
+                  <TrashView refreshKey={refreshKey} />
                 </div>
               ) : route === 'converter' ? (
                 <ConversionStudio refreshKey={refreshKey} onDone={refresh} />
