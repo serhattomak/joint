@@ -1796,6 +1796,7 @@
     try {
       const res = await api('/phone/library/' + encodeURIComponent(d.id), { method: 'DELETE' });
       if (!res.ok) throw new Error(await readError(res, 'Kayıt çöpe taşınamadı.'));
+      state.detailFavoriteChanged = false;
       closeDetail();
       state.library.items = state.library.items.filter((item) => item.id !== d.id);
       const tiles = $('libraryGrid').querySelectorAll('button[data-item-id]');
