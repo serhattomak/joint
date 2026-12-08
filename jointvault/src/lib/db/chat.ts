@@ -13,6 +13,7 @@ import {
   sessionTitleFromFirstMessage,
   type VaultQueryItem,
 } from '../ai-chat';
+import { DELETE_CHAT_MESSAGE_SQL, DELETE_CHAT_MESSAGES_AFTER_SQL } from './chat-sql';
 import type { HybridSearchResult } from './types';
 
 export interface ChatSession {
@@ -106,6 +107,21 @@ export async function deleteChatSession(id: string): Promise<void> {
       'DELETE FROM ai_chat_sessions WHERE id = $1;',
     [id],
   );
+}
+
+/** Tek mesajı siler; FTS satırı da aynı atomik çağrıda gider. */
+export async function deleteChatMessage(id: string): Promise<void> {
+  const db = await getDb();
+  await runAtomic(db, DELETE_CHAT_MESSAGE_SQL, [id]);
+}
+
+/**
+ * Verilen mesajdan sonraki tüm mesajları siler (düzenleme sonrası geçmiş).
+ * Sıra `listChatMessages` ile aynıdır: `created_at`, eşitlikte `rowid`.
+ */
+export async function deleteChatMessagesAfter(sessionId: string, messageId: string): Promise<void> {
+  const db = await getDb();
+  await runAtomic(db, DELETE_CHAT_MESSAGES_AFTER_SQL, [sessionId, messageId]);
 }
 
 export async function appendChatMessage(
