@@ -1,7 +1,33 @@
-import { describe, expect, it } from 'vitest';
-import { isAiEnabled, planCategoryCandidates, planItemCategorization, summarizeBatchAiStats, type AiStatus } from './ai';
+import { describe, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { isAiEnabled, planCategoryCandidates, planItemCategorization, streamAiChat, summarizeBatchAiStats, type AiStatus } from './ai';
 import type { Category } from './db/types';
 import { resolveCategories, validNewCategory } from './taxonomy';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => '') }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => undefined) }));
+
+const invokeMock = vi.mocked(invoke);
+
+describe('streamAiChat iptali', () => {
+  it('abort edilince iptal komutunu çağırır', async () => {
+    const controller = new AbortController();
+    const p = streamAiChat('job-1', [], undefined, undefined, controller.signal);
+    controller.abort();
+    await expect(p).resolves.toBe('');
+    expect(invokeMock).toHaveBeenCalledWith('ai_chat_cancel', { jobId: 'job-1' });
+  });
+
+  it('zaten iptal edilmiş sinyalde akışı hiç başlatmaz', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    invokeMock.mockClear();
+
+    await expect(streamAiChat('job-2', [], undefined, undefined, controller.signal)).resolves.toBe('');
+
+    expect(invokeMock).not.toHaveBeenCalledWith('ai_chat_stream', expect.anything());
+  });
+});
 
 /** Test kategorisi: ağaç alanları dolu, kalanı sahte. */
 function cat(id: string, name: string, parent_id: string | null = null): Category {

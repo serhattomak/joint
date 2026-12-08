@@ -24,6 +24,8 @@ export interface VaultQueryItem {
 export interface ActionTagPayload {
   itemId: string;
   itemTitle?: string;
+  /** Tek kategori (PRODUCT.md); eski mesajlardaki `categories` de okunur. */
+  category?: string;
   categories?: string[];
   tags?: string[];
 }

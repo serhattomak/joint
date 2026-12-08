@@ -81,6 +81,12 @@ export function ChatMessages({ messages, onOpenItem, querying }: ChatMessagesPro
           m.role === 'assistant'
             ? parseAssistantMessage(m.content)
             : { cleanContent: m.content, actionTag: null };
+        // Tek kategori sözleşmesi; eski mesajlardaki `categories` dizisi de okunur.
+        const actionCategories = actionTag
+          ? actionTag.category
+            ? [actionTag.category]
+            : (actionTag.categories ?? [])
+          : [];
 
         return (
           <div
@@ -133,7 +139,7 @@ export function ChatMessages({ messages, onOpenItem, querying }: ChatMessagesPro
                       onClick={async () => {
                         await applyCategorization(
                           actionTag.itemId,
-                          actionTag.categories || [],
+                          actionCategories,
                           actionTag.tags || [],
                         );
                         setAppliedActionIds((prev) => new Set(prev).add(m.id));
@@ -144,10 +150,10 @@ export function ChatMessages({ messages, onOpenItem, querying }: ChatMessagesPro
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
-                    {actionTag.categories && actionTag.categories.length > 0 && (
+                    {actionCategories.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1">
                         <span className="text-3xs font-medium text-muted-foreground">Kategori:</span>
-                        {actionTag.categories.map((c) => (
+                        {actionCategories.map((c) => (
                           <Badge key={c} variant="outline" className="border-primary/40 text-3xs text-primary">
                             {c}
                           </Badge>

@@ -32,7 +32,7 @@ import {
   mergeCategories,
   saveItemChunks,
   searchHybridChunks,
-  setCategoriesForItem,
+  setCategoryForItem,
   setChunkEmbeddingsBatch,
   setTagsForItem,
 } from './db/client';
@@ -310,16 +310,30 @@ export async function summarizeCategory(categoryName: string, texts: string[]): 
 /**
  * Qwen 2.5 ile streaming sohbet.
  * Gelen her token onToken geri çağrısına iletilir.
+ *
+ * `signal` iptal edilirse Rust akışı keser ve o ana kadarki metni döndürür:
+ * kısmi yanıt kaybolmaz. Akış hiç başlamadıysa boş dize döner.
  */
 export async function streamAiChat(
   jobId: string,
   messages: ChatMessage[],
   systemPrompt?: string,
   onToken?: (token: string) => void,
+  signal?: AbortSignal,
 ): Promise<string> {
   let unlistenToken: UnlistenFn | null = null;
+  let started = false;
+
+  if (signal?.aborted) return '';
+
+  const onAbort = () => {
+    if (started) void cancelAiChat(jobId);
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
+    if (signal?.aborted) return '';
+
     if (onToken) {
       unlistenToken = await listen<{ job_id: string; token: string }>('ai-chat-token', (event) => {
         if (event.payload.job_id === jobId) {
@@ -328,6 +342,9 @@ export async function streamAiChat(
       });
     }
 
+    if (signal?.aborted) return '';
+
+    started = true;
     const res = await invoke<string>('ai_chat_stream', {
       payload: {
         job_id: jobId,
@@ -338,8 +355,14 @@ export async function streamAiChat(
 
     return res;
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     if (unlistenToken) unlistenToken();
   }
+}
+
+/** Sunucudaki akan yanıtı iptal eder; Rust o ana kadarki metni döndürür. */
+export async function cancelAiChat(jobId: string): Promise<void> {
+  await invoke('ai_chat_cancel', { jobId });
 }
 
 // --- Hooks: İlerleme Dinleyicileri ---
@@ -592,6 +615,10 @@ export interface AskVaultOptions {
   history?: ChatMessage[];
   onToken?: (token: string) => void;
   onStatus?: (status: 'streaming' | 'querying') => void;
+  /** Çağıranın ürettiği iş kimliği; iki geçişli akışta da aynı kalır. */
+  jobId?: string;
+  /** Kullanıcı "Durdur"a basınca iptal edilir; kısmi yanıt korunur. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -601,6 +628,8 @@ export async function askVault(
   query: string,
   opts: AskVaultOptions = {},
 ): Promise<RagResult> {
+  if (opts.signal?.aborted) return { answer: '', references: [] };
+  const jobId = opts.jobId ?? crypto.randomUUID();
   const status = await getAiStatus();
   // Sıra önemli: önce "AI açık mı", sonra "bileşenler hazır mı". Kapalı bir
   // kurulumda "motor kurulu değil" demek yanıltıcı olurdu (motor kurulu olabilir).
@@ -675,12 +704,12 @@ KURALLAR:\n\
 2. Bilgi aldığın kaynakları parantez içinde belirt (örn: "[Kaynak 1]").\n\
 3. Eğer transkriptte geçen bir zamandan bahsediyorsan saniyesini de yaz (örn: "01:25 saniyesinde...").\n\
 4. Samimi, teknik ve doğrudan bir dille yanıt ver.\n\
-5. KATEGORİLEME / ETİKETLEME EYLEMLERİ: Kullanıcı bir içeriğe etiket/kategori eklemeni isterse veya sen bir içerik için etiket öneriyorsan, yanıtının en sonuna şu formatta bir eylem bloğu ekle:\n\
+5. KATEGORİLEME / ETİKETLEME EYLEMLERİ: Kullanıcı bir içeriğe etiket/kategori eklemeni isterse veya sen bir içerik için etiket öneriyorsan, yanıtının en sonuna şu formatta bir eylem bloğu ekle (kayıt TEK kategori taşır):\n\
 \`\`\`action:tag\n\
 {\n\
   "itemId": "kaynaktaki-item-id",\n\
   "itemTitle": "başlık",\n\
-  "categories": ["Kategori"],\n\
+  "category": "Kategori",\n\
   "tags": ["etiket1", "etiket2"]\n\
 }\n\
 \`\`\`\n\n\
@@ -702,14 +731,20 @@ KAYNAKLAR:\n${contextText}`;
 
   opts.onStatus?.('streaming');
   let answer = await streamAiChat(
-    crypto.randomUUID(),
+    jobId,
     [...history, { role: 'user', content: query }],
     fullSystemPrompt,
     opts.onToken,
+    opts.signal,
   );
 
   // 4. Model kendiliğinden yapısal sorgu ürettiyse onu da uygula (fallback).
   const parsed = parseAssistantMessage(answer);
+
+  // Durduruldu: yapısal sorgu bloğu kullanıcıya metin olarak gösterilmez.
+  if (opts.signal?.aborted) {
+    return { answer: parsed.cleanContent, references, queryItems };
+  }
 
   if (parsed.actionQuery) {
     opts.onStatus?.('querying');
@@ -717,6 +752,11 @@ KAYNAKLAR:\n${contextText}`;
     const vq = normalizeVaultQuery(mergeQueryPayload(parsed.actionQuery));
     const result = await executeVaultQuery(vq);
     queryItems = result.items;
+
+    // Sorgu sürerken durdurulduysa İKİNCİ akış başlamaz.
+    if (opts.signal?.aborted) {
+      return { answer: parsed.cleanContent, references, queryItems };
+    }
 
     const resultText = vq.countOnly
       ? `Arşiv sorgusu sonucu: ${result.count} kayıt.`
@@ -731,7 +771,7 @@ KAYNAKLAR:\n${contextText}`;
 
     opts.onStatus?.('streaming');
     answer = await streamAiChat(
-      crypto.randomUUID(),
+      jobId,
       [
         ...history,
         { role: 'user', content: query },
@@ -740,6 +780,7 @@ KAYNAKLAR:\n${contextText}`;
       ],
       fullSystemPrompt,
       opts.onToken,
+      opts.signal,
     );
   }
 
@@ -932,7 +973,8 @@ export function shouldApplySuggestion(result: CategorizeAndTagResult, enabled: b
 /**
  * Önerilen kategori ve etiketleri doğrudan veritabanına kaydeder.
  * Var olmayan kategorileri ve etiketleri otomatik oluşturur.
- * Mevcut etiket ve kategorileri koruyarak üstüne ekler (merge).
+ * Kategori TEK'tir: yeni öneri mevcut atamanın yerine geçer (PRODUCT.md).
+ * Etiketler mevcutlara eklenir.
  */
 export async function applyCategorization(
   itemId: string,
@@ -942,23 +984,14 @@ export async function applyCategorization(
   newCategory?: { parent: string; child: string } | null,
 ): Promise<void> {
   if (categoryNames.length > 0) {
+    const name = categoryNames[0];
     // Üst kategoriyi önce aç: alt, `parent_id` ile ona bağlanmalı.
     const parentRow = newCategory ? await getOrCreateCategory(newCategory.parent) : null;
-
-    const currentCats = await getCategoriesForItem(itemId);
-    const existingNames = new Set(currentCats.map((c) => c.name.toLowerCase()));
-    const toAdd = categoryNames.filter((c) => c && !existingNames.has(c.toLowerCase()));
-    if (toAdd.length > 0) {
-      const newCatRows = await Promise.all(
-        toAdd.map((name) =>
-          parentRow && normalizeKey(name) === normalizeKey(newCategory!.child)
-            ? getOrCreateCategory(name, null, parentRow.id)
-            : getOrCreateCategory(name),
-        ),
-      );
-      const mergedIds = [...currentCats.map((c) => c.id), ...newCatRows.map((c) => c.id)];
-      await setCategoriesForItem(itemId, mergedIds);
-    }
+    const row =
+      parentRow && normalizeKey(name) === normalizeKey(newCategory!.child)
+        ? await getOrCreateCategory(name, null, parentRow.id)
+        : await getOrCreateCategory(name);
+    await setCategoryForItem(itemId, row.id);
   }
 
   if (tagNames.length > 0) {
@@ -1128,7 +1161,8 @@ export async function batchCategorizeItems(
 
     if (canApply) {
       if (replaceExisting) {
-        await setCategoriesForItem(it.id, []);
+        // Kategori zaten `applyCategorization` içinde TEK atama olarak değişir;
+        // burada ayrıca temizlemek, yazma düşerse eski atamayı da kaybettirirdi.
         await setTagsForItem(it.id, []);
       }
       await applyCategorization(it.id, result.categories, result.tags, result.newCategory);

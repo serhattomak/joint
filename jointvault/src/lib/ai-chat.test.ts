@@ -32,6 +32,13 @@ describe('parseAssistantMessage', () => {
     expect(r.actionTag).toBeNull();
   });
 
+  it('tek kategori alanını olduğu gibi taşır', () => {
+    const raw = 'Tamam.\n```action:tag\n{"itemId":"i1","category":"Pizza","tags":["hamur"]}\n```';
+    const r = parseAssistantMessage(raw);
+    expect(r.actionTag?.category).toBe('Pizza');
+    expect(r.actionTag?.categories).toBeUndefined();
+  });
+
   it('bozuk JSON bloğunu yok sayar, metni korur', () => {
     const raw = 'Cevap\n```action:query\n{bozuk}\n```';
     const r = parseAssistantMessage(raw);
