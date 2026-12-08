@@ -12,12 +12,14 @@ import {
   getAllCategoriesByItem,
   getAllTagsByItem,
   getArticleItemIds,
+  listItemIds,
   listItemsPage,
   removeItem,
   restoreItems,
   searchHybridChunksPage,
   setDownloadState,
   toggleFavorite,
+  type ItemFilters,
   type ItemSort,
 } from '@/lib/db/client';
 import type { Category, Collection, Item, Tag } from '@/lib/db/types';
@@ -272,6 +274,26 @@ export function ItemGrid({
     const allIds = rows.map((it) => it.id);
     setSelected((prev) => (prev.size === allIds.length && allIds.length > 0 ? new Set() : new Set(allIds)));
   }, [rows]);
+
+  /* Geçerli süzme altındaki TÜM kayıtların kimlikleri (satırlar değil):
+     1000+ kayıtta toplu işlem sayfa sınırını aşar. Kimlikler bellekte kalır,
+     satır nesneleri hiç çekilmez (bütçe kuralı). */
+  const selectAllFiltered = useCallback(async (): Promise<void> => {
+    const filters: ItemFilters = {
+      query: debouncedQuery,
+      platform,
+      collectionId,
+      categoryId,
+      tagId,
+      favorite: favoritesOnly ? true : undefined,
+      hasLocal: localOnly ? true : undefined,
+    };
+    try {
+      setSelected(new Set(await listItemIds(filters)));
+    } catch (error) {
+      console.warn('[ItemGrid:selectAllFiltered]', error);
+    }
+  }, [debouncedQuery, platform, collectionId, categoryId, tagId, favoritesOnly, localOnly]);
 
   const handleFavorite = useCallback(async (id: string): Promise<void> => {
     const updated = await toggleFavorite(id);
@@ -641,9 +663,15 @@ export function ItemGrid({
 
       <BulkActions
         ids={[...selected]}
-        total={rows.length}
+        pageCount={rows.length}
+        total={total}
         allSelected={rows.length > 0 && selected.size === rows.length}
         onSelectAll={selectAll}
+        /* Anlamsal arama sonuçları listItemIds'in (FTS) kapsamıyla örtüşmez:
+           o modda kapsam sayfada kalır, dürüst olmayan "tümünü seç" verilmez. */
+        onSelectAllFiltered={
+          semantic && debouncedQuery.trim() !== '' ? undefined : () => void selectAllFiltered()
+        }
         onClear={() => setSelected(new Set())}
         onDone={() => refreshAll()}
       />

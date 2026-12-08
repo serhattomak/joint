@@ -37,14 +37,28 @@ import type { Collection } from '@/lib/db/types';
 import { createBackup } from '@/lib/db/backup';
 
 interface BulkActionsProps {  ids: string[];
+  /** Geçerli sayfadaki kayıt sayısı ("sayfa" kapsamı). */
+  pageCount: number;
+  /** Geçerli süzme altındaki toplam kayıt ("tüm sonuç" kapsamı). */
   total: number;
   allSelected: boolean;
   onSelectAll: () => void;
+  /** Verilirse "Tüm N sonucu seç" düğmesi çizilir; anlamsal aramada verilmez. */
+  onSelectAllFiltered?: () => void;
   onClear: () => void;
   onDone: () => void;
 }
 
-export function BulkActions({ ids, total, allSelected, onSelectAll, onClear, onDone }: BulkActionsProps) {
+export function BulkActions({
+  ids,
+  pageCount,
+  total,
+  allSelected,
+  onSelectAll,
+  onSelectAllFiltered,
+  onClear,
+  onDone,
+}: BulkActionsProps) {
   const notice = useNotice();
   const [tagOpen, setTagOpen] = useState(false);
   const [catOpen, setCatOpen] = useState(false);
@@ -227,12 +241,28 @@ export function BulkActions({ ids, total, allSelected, onSelectAll, onClear, onD
             checked={allSelected}
             onChange={onSelectAll}
             className="size-4 accent-primary"
-            aria-label="Tümünü seç"
+            aria-label={`Sayfadaki ${pageCount} kaydı seç`}
           />
           <span className="font-medium whitespace-nowrap">
             {ids.length}/{total} seçili
           </span>
         </label>
+        <span className="h-5 w-px bg-border" />
+        {onSelectAllFiltered &&
+          (ids.length === total && total > 0 ? (
+            <>
+              <span className="px-1 text-sm whitespace-nowrap">
+                Tüm <span data-num>{total}</span> seçili
+              </span>
+              <Button variant="ghost" size="sm" onClick={onClear}>
+                Temizle
+              </Button>
+            </>
+          ) : (
+            <Button variant="ghost" size="sm" onClick={onSelectAllFiltered}>
+              Tüm <span data-num>{total}</span> sonucu seç
+            </Button>
+          ))}
         <span className="h-5 w-px bg-border" />
         <Button
           variant="ghost"

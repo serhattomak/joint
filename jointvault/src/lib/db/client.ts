@@ -16,6 +16,7 @@ import {
   VAULT_STATS_TAGS_SQL,
   VAULT_STATS_TOTALS_SQL,
   buildItemConditions,
+  listItemIdsSql,
   restoreItemsSql,
   softDeleteItemsSql,
   type ItemFilters,
@@ -404,6 +405,20 @@ export async function listItemsPage(
     [...params, limit, offset],
   );
   return { rows: rows.map(toItem), total };
+}
+
+/**
+ * "Tüm filtrelenmiş sonucu seç" kaynağı: geçerli süzme altındaki TÜM
+ * kimlikler — sayfa sınırı yok, satır nesnesi yok. Toplu işlem 1000+ kayıtta
+ * tek IPC turuyla çalışsın diye yalnız id kolonu döner.
+ */
+export async function listItemIds(f: ItemFilters = {}): Promise<string[]> {
+  const db = await getDb();
+  const catIds =
+    f.categoryId && f.categoryId !== 'all' ? await resolveCategoryFilterIds(f.categoryId) : null;
+  const { sql, params } = listItemIdsSql(f, catIds);
+  const rows = await db.select<{ id: string }[]>(sql, params);
+  return rows.map((r) => r.id);
 }
 
 // ponytail: thin wrapper over updateItem — translates short keys to columns, refreshes updated_at.

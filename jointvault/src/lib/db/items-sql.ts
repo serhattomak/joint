@@ -46,6 +46,28 @@ export interface ItemConditions {
 }
 
 /**
+ * `listItemIds`'in sorgusu: `listItemsPage` ile AYNI süzme üretimi, ama
+ * yalnız kimlik ve LIMITsiz. 1000+ kayıt bütçesi: kimlik listesi belleğe
+ * serbest, satır nesneleri asla çekilmez. Taksonomi katılımı sayfa
+ * sorgusuyla aynı kuralda (yalnız gerçekten gerekiyorsa).
+ */
+export function listItemIdsSql(
+  f: ItemFilters,
+  categoryIds: string[] | null,
+): { sql: string; params: unknown[] } {
+  const { conds, params } = buildItemConditions(f, categoryIds);
+  const joins =
+    Boolean(f.categoryId && f.categoryId !== 'all') || Boolean(f.tagId && f.tagId !== 'all');
+  const from = joins
+    ? 'FROM items i LEFT JOIN item_categories ic ON ic.item_id = i.id LEFT JOIN item_tags it ON it.item_id = i.id'
+    : 'FROM items i';
+  return {
+    sql: `SELECT ${joins ? 'DISTINCT' : ''} i.id ${from} WHERE ${conds.join(' AND ')}`,
+    params,
+  };
+}
+
+/**
  * `listItemsPage` / `listItemIds`'in ortak süzme üretimi.
  *
  * `conds` her zaman `i.deleted_at IS NULL` ile başlar. Kategori kimlikleri
