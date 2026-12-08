@@ -17,6 +17,9 @@ import { openExternal } from '@/lib/external';
 import { categoryTreeOf } from '@/lib/taxonomy-view';
 import { CategoryTree } from '@/components/CategoryTree';
 import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/input';
+import { ConfirmDialog } from '@/components/ui/alert-dialog';
+import { useNotice } from '@/components/ui/notice';
 
 /**
  * Defter: kategori başına okunabilir sayfa. Sol kategori listesi, sağ
@@ -54,9 +57,14 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
   const [total, setTotal] = useState(0);
   const [tagsByItem, setTagsByItem] = useState<Record<string, Tag[]>>({});
   const [summary, setSummary] = useState<string | null>(null);
+  const [summaryModel, setSummaryModel] = useState<string | null>(null);
+  const [summaryEditing, setSummaryEditing] = useState(false);
+  const [summaryDraft, setSummaryDraft] = useState('');
+  const [confirmAiOpen, setConfirmAiOpen] = useState(false);
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [aiReady, setAiReady] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const notice = useNotice();
 
   const reloadLists = useCallback(async (): Promise<void> => {
     setLoadState('loading');
@@ -96,6 +104,7 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
       setTotal(res.total);
       setTagsByItem(tags);
       setSummary(summaryRow?.summary ?? null);
+      setSummaryModel(summaryRow?.model ?? null);
       setLoadState(res.rows.length === 0 ? 'empty' : 'ok');
     } catch (e) {
       setError(typeof e === 'string' ? e : e instanceof Error ? e.message : 'Sayfa yüklenemedi.');
@@ -113,9 +122,10 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
       .catch(() => setAiReady(false));
   }, []);
 
-  // Seçim değişince sayfa 0'a döner.
+  // Seçim değişince sayfa 0'a döner; yarım kalan özet düzenlemesi atılır.
   useEffect(() => {
     setPage(0);
+    setSummaryEditing(false);
   }, [selected, sort]);
 
   const buildSummary = async (): Promise<void> => {
@@ -132,11 +142,39 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
       await saveCategorySummary(selected, out, 'qwen-notebook');
       const saved = await getCategorySummary(selected);
       setSummary(saved?.summary ?? out);
+      setSummaryModel(saved?.model ?? 'qwen-notebook');
     } catch (e) {
       setError(typeof e === 'string' ? e : e instanceof Error ? e.message : 'Özet yazılamadı.');
     } finally {
       setSummaryBusy(false);
     }
+  };
+
+  /** Elle yazılan özet `model = null` ile kaydedilir; AI'ya yazılmayla karışmaz. */
+  const saveManualSummary = async (): Promise<void> => {
+    if (!selected || summaryBusy) return;
+    setSummaryBusy(true);
+    try {
+      const draft = summaryDraft.trim();
+      await saveCategorySummary(selected, draft, null);
+      setSummary(draft);
+      setSummaryModel(null);
+      setSummaryEditing(false);
+      notice.push({ text: 'Özet kaydedildi.', tone: 'ok' });
+    } catch (e) {
+      setError(typeof e === 'string' ? e : e instanceof Error ? e.message : 'Özet kaydedilemedi.');
+    } finally {
+      setSummaryBusy(false);
+    }
+  };
+
+  /** Elle yazılmış özetin üstüne AI yazacaksa önce onay ister. */
+  const requestAiSummary = (): void => {
+    if (summary && summaryModel === null) {
+      setConfirmAiOpen(true);
+      return;
+    }
+    void buildSummary();
   };
 
   const selectedName =
@@ -216,11 +254,12 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
           </div>
         </header>
 
-        {/* Özet bloğu: AI açıkken kalıcı LLM özeti; AI kapalıyken aynı yüzeyde
-            deterministik sayısal özet (dürüst etiket — ikinci sözlük yok). */}
-        {aiReady === false ? (
-          numericSummary ? (
-            <div className="mb-5 flex flex-col gap-2 rounded-sm border border-border/60 bg-card/60 p-3">
+        {/* Özet bloğu: elle yazılan özet önceliklidir; AI açıkken "Özeti yenile"
+            aynı yüzeyde durur. AI kapalıyken elle yazma yine çalışır, özet yoksa
+            deterministik sayısal özet gösterilir (dürüst etiket — ikinci sözlük yok). */}
+        {selected === null ? (
+          aiReady === false && numericSummary ? (
+            <div className="mb-5 flex flex-col gap-2 settings-card p-3">
               <div className="flex items-start gap-2">
                 <BookOpen className="mt-0.5 size-3.5 shrink-0 text-primary" />
                 <div className="min-w-0">
@@ -234,30 +273,78 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
               </div>
             </div>
           ) : null
-        ) : selected === null ? null : (
-          <div className="mb-5 flex flex-col gap-2 rounded-sm border border-border/60 bg-card/60 p-3">
-            {summary ? (
-              <>
-                <div className="flex items-start gap-2">
-                  <BookOpen className="mt-0.5 size-3.5 shrink-0 text-primary" />
+        ) : (
+          <div className="mb-5 flex flex-col gap-2 settings-card p-3">
+            <div className="flex items-start gap-2">
+              <BookOpen className="mt-0.5 size-3.5 shrink-0 text-primary" />
+              <div className="min-w-0 flex-1">
+                {summaryEditing ? (
+                  <Textarea
+                    aria-label="Defter özeti"
+                    value={summaryDraft}
+                    onChange={(e) => setSummaryDraft(e.target.value)}
+                    rows={4}
+                    placeholder="Bu sayfa için kısa bir özet yaz."
+                    disabled={summaryBusy}
+                  />
+                ) : summary && summary.trim() ? (
                   <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{summary}</p>
-                </div>
-                <Button variant="ghost" size="sm" className="self-start" onClick={() => void buildSummary()} disabled={summaryBusy}>
-                  <RefreshCw className="size-3" /> Özeti yenile
-                </Button>
-              </>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                className="self-start"
-                onClick={() => void buildSummary()}
-                disabled={summaryBusy || loadState !== 'ok'}
-              >
-                <BookOpen className="size-3" />
-                {summaryBusy ? 'Özet yazılıyor…' : 'Bu sayfa için özet oluştur'}
-              </Button>
-            )}
+                ) : aiReady === false && numericSummary ? (
+                  <>
+                    <span className="text-3xs font-semibold uppercase tracking-wider text-muted-foreground">
+                      Sayısal özet
+                    </span>
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">
+                      {numericSummary}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Bu sayfa için henüz özet yok.</p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {summaryEditing ? (
+                <>
+                  <Button size="sm" onClick={() => void saveManualSummary()} disabled={summaryBusy}>
+                    Kaydet
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setSummaryEditing(false)}
+                    disabled={summaryBusy}
+                  >
+                    Vazgeç
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setSummaryDraft(summary ?? '');
+                      setSummaryEditing(true);
+                    }}
+                  >
+                    {summary && summary.trim() ? 'Düzenle' : 'Özet yaz'}
+                  </Button>
+                  {aiReady === true && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={requestAiSummary}
+                      disabled={summaryBusy || loadState !== 'ok'}
+                    >
+                      <RefreshCw className="size-3" />
+                      {summary && summary.trim() ? 'Özeti yenile' : 'Bu sayfa için özet oluştur'}
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         )}
 
@@ -307,6 +394,20 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={confirmAiOpen}
+        onOpenChange={setConfirmAiOpen}
+        title="AI özeti değiştirsin mi?"
+        description="AI özeti elle yazdığın özeti değiştirecek. Elle yazdığın metin kaybolur."
+        confirmLabel="Yenile"
+        cancelLabel="Vazgeç"
+        tone="default"
+        onConfirm={() => {
+          setConfirmAiOpen(false);
+          void buildSummary();
+        }}
+      />
     </div>
   );
 }

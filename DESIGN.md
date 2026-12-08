@@ -335,6 +335,17 @@ diskteki dosyaya dokunmaz. Çöp, arşiv grubunda ayrı bir tam-sayfadır
   sayımı ve toplu seçim hep `deleted_at IS NULL` okur; gören yalnız çöp
   sayfasıdır.
 
+## Defter (bağlayıcı)
+
+Defter, kategori başına okunabilir bir sayfadır: solda kategori ağacı, sağda özet ve kayıtlar.
+
+- **Özet iki kaynaklıdır:** AI (`model = 'qwen-notebook'`) veya elle (`model = null`). Elle yazma
+  her zaman erişilebilir (`Düzenle` / `Özet yaz` → `Kaydet` / `Vazgeç`); kayıt `Notice` ile
+  "Özet kaydedildi." der. Elle yazılmış özetin üstüne AI yazacaksa önce `ConfirmDialog` onay
+  ister; onay yoksa AI özeti yazılmaz.
+- **AI kapalıyken** özet yoksa deterministik sayısal özet gösterilir; elle yazma yine çalışır
+  (ikinci bir "kural tabanlı mod" ekranı yok).
+
 ## Filtre paneli
 
 Seçim tek bir **`Filtrele`** düğmesinden yapılır; ama **yürürlükteki kurallar gizlenmez**.

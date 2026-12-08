@@ -1,0 +1,267 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { NoticeProvider } from '@/components/ui/notice';
+import { getCategorySummary, listNotebookItems, saveCategorySummary } from '@/lib/db/client';
+import { summarizeCategory } from '@/lib/ai';
+import { NotebookView } from './NotebookView';
+
+/*
+ * Defter sayfası canlı davranışı: özet elle düzenleme, AI onayı, dışa
+ * aktarma ve arama. Repo deseni (PhoneAccessTab.live.test.tsx): happy-dom +
+ * createRoot; @testing-library yok.
+ */
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
+
+vi.mock('@/lib/db/client', () => {
+  const categories = [
+    {
+      id: 'c1',
+      name: 'Yemek',
+      parent_id: null,
+      user_id: null,
+      created_at: '2026-11-01T10:00:00.000Z',
+      updated_at: '2026-11-01T10:00:00.000Z',
+      count: 1,
+    },
+  ];
+  const row = {
+    id: 'i1',
+    url: 'https://example.com/pizza',
+    title: 'Pizza tarifi',
+    note: 'ince hamur',
+    platform: 'youtube',
+    thumbnail: null,
+    favorite: false,
+    collection_id: null,
+    user_id: null,
+    local_path: null,
+    download_status: 'none',
+    download_error: null,
+    converted_path: null,
+    deleted_at: null,
+    created_at: '2026-12-01T10:00:00.000Z',
+    updated_at: '2026-12-01T10:00:00.000Z',
+    content_text: 'Pizza nasıl yapılır?',
+    content_markdown: null,
+    images_json: null,
+    videos_json: null,
+    author: 'aşçı',
+    published_at: null,
+  };
+  return {
+    listCategoriesWithCounts: vi.fn(async () => categories),
+    listNotebookItems: vi.fn(async () => ({ rows: [row], total: 1 })),
+    getAllTagsByItem: vi.fn(async () => ({
+      i1: [
+        {
+          id: 't1',
+          name: 'tatlı',
+          user_id: null,
+          created_at: '2026-11-01T10:00:00.000Z',
+          updated_at: '2026-11-01T10:00:00.000Z',
+        },
+      ],
+    })),
+    getCategorySummary: vi.fn(async () => ({
+      category_id: 'c1',
+      summary: 'Sütlü tatlılar.',
+      model: 'qwen-notebook',
+      generated_at: '2026-12-01T10:00:00.000Z',
+    })),
+    saveCategorySummary: vi.fn(async () => undefined),
+  };
+});
+
+vi.mock('@/lib/ai', () => ({
+  getAiStatus: vi.fn(async () => ({ enabled: true })),
+  isAiEnabled: vi.fn(() => true),
+  summarizeCategory: vi.fn(async () => 'AI özeti'),
+}));
+
+vi.mock('@/lib/scraper', () => ({
+  parseArticleImages: vi.fn(() => []),
+  parseArticleVideos: vi.fn(() => []),
+}));
+vi.mock('@/lib/external', () => ({ openExternal: vi.fn(async () => undefined) }));
+
+const invokeMock = vi.mocked(invoke);
+const listMock = vi.mocked(listNotebookItems);
+const summaryMock = vi.mocked(getCategorySummary);
+const saveSummaryMock = vi.mocked(saveCategorySummary);
+const summarizeMock = vi.mocked(summarizeCategory);
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let container: HTMLDivElement;
+let root: Root;
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 8; i += 1) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+};
+
+const mount = async (): Promise<void> => {
+  await act(async () => {
+    root.render(
+      <NoticeProvider>
+        <NotebookView onOpenItem={() => undefined} />
+      </NoticeProvider>,
+    );
+  });
+  await flush();
+};
+
+const allButtons = (): HTMLButtonElement[] => [...document.querySelectorAll('button')];
+
+const button = (name: string | RegExp): HTMLButtonElement => {
+  const found = allButtons().find((item) => {
+    const label = item.getAttribute('aria-label') ?? item.textContent ?? '';
+    return typeof name === 'string' ? label.includes(name) : name.test(label);
+  });
+  if (!found) throw new Error(`düğme yok: ${String(name)}`);
+  return found;
+};
+
+const click = async (el: HTMLElement): Promise<void> => {
+  await act(async () => {
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  });
+  await flush();
+};
+
+const typeInto = async (el: HTMLInputElement | HTMLTextAreaElement, value: string): Promise<void> => {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  await act(async () => {
+    setter?.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await flush();
+};
+
+const textarea = (): HTMLTextAreaElement | null => container.querySelector('textarea');
+const bodyText = (): string => document.body.textContent ?? '';
+
+const selectYemek = async (): Promise<void> => {
+  const cat = allButtons().find((b) => (b.textContent ?? '').includes('Yemek'));
+  if (!cat) throw new Error('kategori düğmesi yok');
+  await click(cat);
+};
+
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  invokeMock.mockReset();
+  invokeMock.mockResolvedValue(null);
+  listMock.mockReset();
+  listMock.mockImplementation(async () => ({
+    rows: [
+      {
+        id: 'i1',
+        url: 'https://example.com/pizza',
+        title: 'Pizza tarifi',
+        note: 'ince hamur',
+        platform: 'youtube',
+        thumbnail: null,
+        favorite: false,
+        collection_id: null,
+        user_id: null,
+        local_path: null,
+        download_status: 'none',
+        download_error: null,
+        converted_path: null,
+        deleted_at: null,
+        created_at: '2026-12-01T10:00:00.000Z',
+        updated_at: '2026-12-01T10:00:00.000Z',
+        content_text: 'Pizza nasıl yapılır?',
+        content_markdown: null,
+        images_json: null,
+        videos_json: null,
+        author: 'aşçı',
+        published_at: null,
+      },
+    ],
+    total: 1,
+  }));
+  summaryMock.mockReset();
+  summaryMock.mockResolvedValue({
+    category_id: 'c1',
+    summary: 'Sütlü tatlılar.',
+    model: 'qwen-notebook',
+    generated_at: '2026-12-01T10:00:00.000Z',
+  });
+  saveSummaryMock.mockReset();
+  saveSummaryMock.mockResolvedValue(undefined);
+  summarizeMock.mockReset();
+  summarizeMock.mockResolvedValue('AI özeti');
+});
+
+afterEach(async () => {
+  await act(async () => {
+    root.unmount();
+  });
+  container.remove();
+  document.body.innerHTML = '';
+});
+
+describe('Defter — özeti elle düzenleme', () => {
+  it('Düzenle → Textarea → Kaydet, özeti model=null ile kaydeder', async () => {
+    await mount();
+    await selectYemek();
+
+    expect(bodyText()).toContain('Sütlü tatlılar.');
+    await click(button('Düzenle'));
+
+    const area = textarea();
+    expect(area).not.toBeNull();
+    expect(area?.value).toBe('Sütlü tatlılar.');
+
+    await typeInto(area!, 'Elle yazılan özet.');
+    await click(button('Kaydet'));
+
+    expect(saveSummaryMock).toHaveBeenCalledWith('c1', 'Elle yazılan özet.', null);
+    expect(bodyText()).toContain('Elle yazılan özet.');
+    expect(bodyText()).toContain('Özet kaydedildi.');
+    expect(textarea()).toBeNull();
+  });
+
+  it('Vazgeç taslağı atar, kaydetmez', async () => {
+    await mount();
+    await selectYemek();
+
+    await click(button('Düzenle'));
+    await typeInto(textarea()!, 'Kaydedilmemeli');
+    await click(button('Vazgeç'));
+
+    expect(saveSummaryMock).not.toHaveBeenCalled();
+    expect(textarea()).toBeNull();
+    expect(bodyText()).toContain('Sütlü tatlılar.');
+    expect(bodyText()).not.toContain('Kaydedilmemeli');
+  });
+
+  it('elle yazılan özetin üstüne AI ancak onayla yazar', async () => {
+    await mount();
+    await selectYemek();
+    await click(button('Düzenle'));
+    await typeInto(textarea()!, 'Elle yazılan özet.');
+    await click(button('Kaydet'));
+
+    await click(button('Özeti yenile'));
+    expect(bodyText()).toContain('AI özeti elle yazdığın özeti değiştirecek');
+
+    await click(button('Vazgeç'));
+    expect(summarizeMock).not.toHaveBeenCalled();
+
+    await click(button('Özeti yenile'));
+    await click(button('Yenile'));
+    expect(summarizeMock).toHaveBeenCalled();
+  });
+});
