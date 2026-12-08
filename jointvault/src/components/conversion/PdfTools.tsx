@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
@@ -25,9 +25,10 @@ import { useNotice } from '@/components/ui/notice';
 import { ChoiceTile } from '@/components/conversion/ChoiceTile';
 import { ConversionRunBar } from '@/components/conversion/ConversionRunBar';
 import { recordConversionJob } from '@/lib/db/client';
+import type { ConversionJobRow } from '@/lib/db/types';
 import { basenameOf } from '@/lib/convert-path';
 import { pdfToolOutputPath } from '@/lib/conversion';
-import { cancelConversion, runPdfTool, useConversionProgress } from '@/lib/conversion-run';
+import { cancelConversion, inspectExistingPaths, runPdfTool, useConversionProgress } from '@/lib/conversion-run';
 import { useOpenTarget } from '@/lib/open-target';
 
 type PdfTool = 'merge' | 'split' | 'rotate' | 'compress' | 'images_to_pdf';
@@ -67,9 +68,11 @@ const PAGE_SIZE_OPTIONS: SelectOption[] = [
 
 interface PdfToolsProps {
   onDone: () => void;
+  /** Dönüştürücü geçmişinden gelen PDF aracı dolgusu; iş kendiliğinden başlamaz. */
+  prefill?: ConversionJobRow | null;
 }
 
-export function PdfTools({ onDone }: PdfToolsProps) {
+export function PdfTools({ onDone, prefill }: PdfToolsProps) {
   const notice = useNotice();
   const { reveal, open } = useOpenTarget();
   const [tool, setTool] = useState<PdfTool>('merge');
@@ -87,12 +90,70 @@ export function PdfTools({ onDone }: PdfToolsProps) {
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<string[]>([]);
   const jobRef = useRef<string | null>(null);
+  const appliedPrefillRef = useRef<string | null>(null);
 
   useConversionProgress((event) => {
     if (event.jobId !== jobRef.current) return;
     setPercent(Math.round(event.percent));
     setPhase(event.phase);
   });
+
+  useEffect(() => {
+    if (!prefill || prefill.job_kind !== 'pdf') return;
+    if (appliedPrefillRef.current === prefill.id) return;
+    const inputs = prefill.inputs.length > 0 ? prefill.inputs : [prefill.input_path];
+    let live = true;
+    void inspectExistingPaths(inputs).then((existing) => {
+      if (!live) return;
+      appliedPrefillRef.current = prefill.id;
+      if (existing === null) {
+        setError('Kaynak dosyaların durumu okunamadı.');
+        return;
+      }
+      const missing = inputs.filter((path) => !existing.has(path));
+      if (missing.length > 0) {
+        setError(`Kaynak dosya artık yok: ${missing.map(basenameOf).join(', ')}.`);
+        return;
+      }
+      const tool = prefill.settings.tool;
+      if (
+        tool === 'merge' ||
+        tool === 'split' ||
+        tool === 'rotate' ||
+        tool === 'compress' ||
+        tool === 'images_to_pdf'
+      ) {
+        setTool(tool);
+      }
+      setInputs(inputs);
+      if (typeof prefill.settings.page_range === 'string') {
+        setPageRange(prefill.settings.page_range);
+      }
+      if (typeof prefill.settings.split_each === 'boolean') {
+        setSplitEach(prefill.settings.split_each);
+      }
+      if (
+        prefill.settings.angle === 90 ||
+        prefill.settings.angle === 180 ||
+        prefill.settings.angle === 270
+      ) {
+        setAngle(String(prefill.settings.angle) as '90' | '180' | '270');
+      }
+      if (
+        prefill.settings.page_size === 'a4' ||
+        prefill.settings.page_size === 'letter' ||
+        prefill.settings.page_size === 'auto'
+      ) {
+        setPageSize(prefill.settings.page_size);
+      }
+      setResults([]);
+      setError(null);
+      notice.push({ text: 'Geçmişten yüklendi; işlemi yeniden başlatabilirsin.', tone: 'info' });
+    });
+    return () => {
+      live = false;
+    };
+  }, [prefill, notice]);
 
   const activeTool = TOOLS.find((item) => item.value === tool) ?? TOOLS[0];
   const minimum = tool === 'merge' ? 2 : 1;

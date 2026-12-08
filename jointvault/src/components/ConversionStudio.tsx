@@ -17,6 +17,7 @@ import { basenameOf } from '@/lib/convert-path';
 import { toVaultSources } from '@/lib/vault-sources';
 import {
   commonTargets,
+  applyConversionOptions,
   conversionOutputPath,
   defaultOptions,
   familyOfPath,
@@ -27,10 +28,13 @@ import {
 import {
   cancelConversion,
   inspectConversionPaths,
+  inspectExistingPaths,
   runConversion,
   scanConversionDir,
   useConversionProgress,
 } from '@/lib/conversion-run';
+import { CONVERTER_JOB_KINDS } from '@/lib/media-jobs';
+import type { ConversionJobRow } from '@/lib/db/types';
 import { isUsable, missingComponentText, parseMissingComponent, type ComponentStatus } from '@/lib/components';
 
 const ALL_EXTENSIONS = [
@@ -108,6 +112,7 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
   const [running, setRunning] = useState(false);
   const [overallPercent, setOverallPercent] = useState(0);
   const [historyKey, setHistoryKey] = useState(0);
+  const [pdfPrefill, setPdfPrefill] = useState<ConversionJobRow | null>(null);
   const currentJobRef = useRef<string | null>(null);
   const cancelAllRef = useRef(false);
   const totalRef = useRef(0);
@@ -291,6 +296,71 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
       return next;
     });
   }, []);
+
+  const rerunFromHistory = useCallback(
+    async (row: ConversionJobRow): Promise<void> => {
+      if (row.job_kind === 'pdf') {
+        setPdfPrefill(row);
+        setTab('pdf');
+        return;
+      }
+      const inputs = row.inputs.length > 0 ? row.inputs : [row.input_path];
+      const existing = await inspectExistingPaths(inputs);
+      if (existing === null) {
+        notice.push({ text: 'Kaynak dosyaların durumu okunamadı.', tone: 'error' });
+        return;
+      }
+      const missing = inputs.filter((path) => !existing.has(path));
+      if (missing.length > 0) {
+        notice.push({
+          text: `Kaynak dosya artık yok: ${missing.map(basenameOf).join(', ')}.`,
+          tone: 'error',
+        });
+        return;
+      }
+      const info = await inspectConversionPaths(inputs);
+      const sizes = new Map(info.map((item) => [item.path, item.size]));
+      const resolved: ConversionSource[] = [];
+      for (const path of inputs) {
+        const known = sources.find((source) => source.path === path);
+        if (known) {
+          resolved.push(known);
+          continue;
+        }
+        const family = familyOfPath(path);
+        if (family === 'unknown') continue;
+        resolved.push({
+          id: `history:${path}`,
+          path,
+          name: basenameOf(path),
+          ext: path.split('.').pop()?.toLowerCase() ?? '',
+          family,
+          size: sizes.get(path) ?? null,
+          origin: 'external',
+        });
+      }
+      if (resolved.length !== inputs.length) {
+        notice.push({
+          text: 'Geçmişteki kaynaklardan biri desteklenmiyor; form doldurulamadı.',
+          tone: 'error',
+        });
+        return;
+      }
+      setSources((previous) => [
+        ...previous.filter((source) => !resolved.some((item) => item.path === source.path)),
+        ...resolved,
+      ]);
+      setSelected(new Set(resolved.map((source) => source.id)));
+      setTarget(row.target);
+      setOptions(applyConversionOptions(row.settings));
+      setTab('convert');
+      notice.push({
+        text: 'Geçmişten yüklendi; başlatmak için Dönüştür’e bas.',
+        tone: 'info',
+      });
+    },
+    [notice, sources],
+  );
 
   const pickOutputDir = useCallback(async (): Promise<void> => {
     try {
@@ -642,6 +712,7 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
 
         <TabsPanel value="pdf">
           <PdfTools
+            prefill={pdfPrefill}
             onDone={() => {
               onDone();
               setHistoryKey((value) => value + 1);
@@ -650,7 +721,11 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
         </TabsPanel>
 
         <TabsPanel value="history">
-          <ConversionHistory refreshKey={historyKey} />
+          <ConversionHistory
+            refreshKey={historyKey}
+            kinds={CONVERTER_JOB_KINDS}
+            onRerun={(row) => void rerunFromHistory(row)}
+          />
         </TabsPanel>
       </Tabs>
     </PageSurface>

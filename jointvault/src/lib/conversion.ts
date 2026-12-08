@@ -274,6 +274,71 @@ export const defaultOptions = (): ConversionOptions => ({
   page_size: 'a4',
 });
 
+const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T | null =>
+  typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : null;
+
+const boundedNumber = (value: unknown, min: number, max: number): number | null =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(max, Math.max(min, value))
+    : null;
+
+/**
+ * Geçmiş/preset kaydındaki çözülmemiş ayarları bugünkü `ConversionOptions`'a
+ * indirger. Kayıt bozuksa varsayılan kalır; hiçbir alan istemciden gelen
+ * yanlış tipi doğrudan state'e taşımaz.
+ */
+export function applyConversionOptions(saved: Record<string, unknown>): ConversionOptions {
+  const next = defaultOptions();
+  const quality = oneOf(saved.quality, ['compact', 'balanced', 'high'] as const);
+  if (quality) next.quality = quality;
+  const resolution = oneOf(saved.resolution, [
+    'original', '2160', '1440', '1080', '720', '480', '360',
+  ] as const);
+  if (resolution) next.resolution = resolution;
+  const fps = oneOf(saved.fps, ['original', '60', '50', '30', '25', '24', '15'] as const);
+  if (fps) next.fps = fps;
+  if (typeof saved.audio_bitrate === 'string' && /^\d{2,3}$/.test(saved.audio_bitrate)) {
+    next.audio_bitrate = saved.audio_bitrate;
+  }
+  const sampleRate = oneOf(saved.sample_rate, ['original', '48000', '44100', '22050'] as const);
+  if (sampleRate) next.sample_rate = sampleRate;
+  const channels = oneOf(saved.channels, ['original', 'mono', 'stereo'] as const);
+  if (channels) next.channels = channels;
+  if (typeof saved.mute === 'boolean') next.mute = saved.mute;
+  if (typeof saved.trim_start === 'string') next.trim_start = saved.trim_start;
+  if (typeof saved.trim_end === 'string') next.trim_end = saved.trim_end;
+  const gifFps = boundedNumber(saved.gif_fps, 5, 30);
+  if (gifFps !== null) next.gif_fps = gifFps;
+  const gifWidth = boundedNumber(saved.gif_width, 160, 960);
+  if (gifWidth !== null) next.gif_width = gifWidth;
+  if (typeof saved.page_range === 'string') next.page_range = saved.page_range;
+  const dpi = boundedNumber(saved.dpi, 72, 300);
+  if (dpi !== null) next.dpi = dpi;
+  const imageQuality = boundedNumber(saved.image_quality, 40, 100);
+  if (imageQuality !== null) next.image_quality = imageQuality;
+  const maxWidth = boundedNumber(saved.max_width, 0, 12000);
+  if (maxWidth !== null) next.max_width = maxWidth;
+  const maxHeight = boundedNumber(saved.max_height, 0, 12000);
+  if (maxHeight !== null) next.max_height = maxHeight;
+  if (typeof saved.background === 'string') next.background = saved.background;
+  if (typeof saved.pdfa === 'boolean') next.pdfa = saved.pdfa;
+  const pdfaVersion = boundedNumber(saved.pdfa_version, 1, 3);
+  if (pdfaVersion !== null) next.pdfa_version = pdfaVersion;
+  const pdfQuality = oneOf(saved.pdf_quality, ['screen', 'ebook', 'print'] as const);
+  if (pdfQuality) next.pdf_quality = pdfQuality;
+  if (typeof saved.single_page_sheets === 'boolean') {
+    next.single_page_sheets = saved.single_page_sheets;
+  }
+  const delimiter = oneOf(saved.csv_delimiter, [',', ';', '\t'] as const);
+  if (delimiter) next.csv_delimiter = delimiter;
+  if (typeof saved.split_each === 'boolean') next.split_each = saved.split_each;
+  const angle = boundedNumber(saved.angle, 0, 360);
+  if (angle === 90 || angle === 180 || angle === 270) next.angle = angle;
+  const pageSize = oneOf(saved.page_size, ['a4', 'letter', 'auto'] as const);
+  if (pageSize) next.page_size = pageSize;
+  return next;
+}
+
 /** Seçeneklerin yalnızca hedefle ilgili olanları backend'e gönderilir. */
 export function optionsForTarget(
   family: SourceFamily,
