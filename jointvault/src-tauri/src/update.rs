@@ -3,6 +3,15 @@ use std::time::Duration;
 const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/serhattomak/joint/releases/latest";
 
+/// GitHub notsuz sürümde `"body": null` gönderebilir; arayüz boş metin bekler.
+fn null_to_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value: Option<String> = serde::Deserialize::deserialize(deserializer)?;
+    Ok(value.unwrap_or_default())
+}
+
 /// GitHub `releases/latest` yanıtının arayüze giden alt kümesi.
 /// GitHub alanları snake_case, TS tarafı camelCase okur.
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -12,7 +21,7 @@ pub struct LatestRelease {
     tag: String,
     #[serde(rename(serialize = "url", deserialize = "html_url"))]
     url: String,
-    #[serde(rename(deserialize = "body"), default)]
+    #[serde(rename(deserialize = "body"), default, deserialize_with = "null_to_string")]
     notes: String,
     #[serde(rename(serialize = "publishedAt", deserialize = "published_at"), default)]
     published_at: String,
@@ -101,5 +110,16 @@ mod tests {
     #[test]
     fn empty_tag_is_error() {
         assert!(parse_latest_release(200, r#"{"tag_name":"","html_url":""}"#).is_err());
+    }
+
+    #[test]
+    fn null_body_becomes_empty_notes() {
+        let release = parse_latest_release(
+            200,
+            r#"{"tag_name":"v1.6.0","html_url":"https://x","body":null}"#,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(release.notes, "", "notsuz sürüm boş metin olmalı");
     }
 }

@@ -142,7 +142,7 @@ export function AboutSettingsTab() {
             variant="outline"
             size="sm"
             onClick={() => void checkUpdate()}
-            disabled={update.kind === 'checking'}
+            disabled={update.kind === 'checking' || version === null}
           >
             {updateButtonLabel}
           </Button>
@@ -174,8 +174,9 @@ export function AboutSettingsTab() {
               </span>
             </p>
             <p className="text-micro text-muted-foreground">
-              Bu kurulum {version ?? 'bilinmiyor'}. Yeni sürümü GitHub Releases'ten indirip
-              kurabilirsin; otomatik kurulum yapılmaz.
+              Bu kurulum {version ?? 'bilinmiyor'}. Bağlantı, kurulum dosyalarının bulunduğu
+              GitHub sürüm sayfasını açar; indirme ve kurulum senin elinde, otomatik kurulum
+              yapılmaz.
             </p>
             {update.release.notes.trim() && (
               <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md border border-border/60 bg-background/60 p-2 text-xs text-muted-foreground">
