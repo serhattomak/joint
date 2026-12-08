@@ -78,6 +78,7 @@ const findButton = (label: string): HTMLButtonElement => {
 };
 
 beforeEach(async () => {
+  localStorage.clear();
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -137,6 +138,32 @@ describe('ReaderView seçimden nota ekleme', () => {
     expect(addToNote).toHaveBeenCalledWith('Seçilecek gövde metni.');
     expect(container.textContent ?? '').toContain('Seçim nota eklendi.');
     expect(findButton('Nota ekle').disabled).toBe(true);
+  });
+});
+
+describe('ReaderView yazı boyutu', () => {
+  it('dört kademe sunar ve seçimi jv-reader-font ile saklar', async () => {
+    await act(async () => {
+      findButton('Genişlet').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flush();
+
+    for (const label of ['Küçük yazı', 'Normal yazı', 'Büyük yazı', 'Çok büyük yazı']) {
+      expect(document.querySelector(`[aria-label="${label}"]`)).not.toBeNull();
+    }
+
+    const largest = document.querySelector<HTMLButtonElement>('[aria-label="Çok büyük yazı"]');
+    await act(async () => {
+      largest?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    expect(localStorage.getItem('jv-reader-font')).toBe('xl');
+    expect(
+      [...document.querySelectorAll('article')].some((article) =>
+        article.className.includes('text-lg'),
+      ),
+    ).toBe(true);
+    expect(largest?.getAttribute('aria-pressed')).toBe('true');
   });
 });
 
