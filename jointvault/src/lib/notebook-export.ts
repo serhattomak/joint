@@ -18,6 +18,9 @@ export interface NotebookExportItem {
   createdAt: string;
   tags: string[];
   images: string[];
+  /** Okunabilir defterin gövdesi (sayfada görünen tam metin). */
+  content?: string | null;
+  author?: string | null;
 }
 
 export interface NotebookExportInput {
@@ -37,7 +40,25 @@ const trDate = (iso: string): string => {
 const itemTitle = (item: NotebookExportItem): string => item.title?.trim() || item.url;
 
 const escapeMarkdownText = (value: string): string =>
-  value.replace(/\\/g, '\\\\').replace(/\[/g, '\\[').replace(/\]/g, '\\]');
+  value
+    .replace(/\r\n?/g, ' ')
+    .replace(/\n/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/\[/g, '\\[')
+    .replace(/\]/g, '\\]')
+    .replace(/</g, '\\<')
+    .replace(/>/g, '\\>')
+    .replace(/&/g, '\\&');
+
+/**
+ * Yerel görsel yolu taşınabilir değildir: dışa aktarmada yalnız dosya adı
+ * yazılır (DESIGN · Değerler). Bu aynı zamanda kullanıcı adının sızmasını
+ * engeller.
+ */
+const imageLabel = (url: string): string => {
+  const trimmed = url.trim();
+  return isHttpUrl(trimmed) ? trimmed : trimmed.split(/[\\/]/).pop() || trimmed;
+};
 
 const escapeHtml = (value: string): string =>
   value
@@ -61,6 +82,14 @@ const markdownUrl = (url: string): string => {
 };
 
 const summaryText = (summary: string | null): string => (summary ?? '').trim();
+
+/** Gövde metni markdown'da düz metindir: yalnız HTML açılışını etkisizleştirir. */
+const contentText = (content: string | null | undefined): string =>
+  (content ?? '')
+    .trim()
+    .replace(/\r\n?/g, '\n')
+    .replace(/</g, '\\<')
+    .replace(/>/g, '\\>');
 
 export function renderNotebookMarkdown(input: NotebookExportInput): string {
   const lines: string[] = [];
@@ -88,12 +117,19 @@ export function renderNotebookMarkdown(input: NotebookExportInput): string {
     }
     lines.push(`- Platform: ${item.platform}`);
     lines.push(`- Tarih: ${trDate(item.createdAt)}`);
+    if (item.author?.trim()) lines.push(`- Yazar: ${item.author.trim()}`);
     if (item.tags.length > 0) lines.push(`- Etiketler: ${item.tags.join(', ')}`);
     if (item.note?.trim()) {
       const note = item.note.trim().replace(/\r\n?/g, '\n').replace(/\n/g, '\n  ');
       lines.push(`- Not: ${note}`);
     }
-    if (item.images.length > 0) lines.push(`- Görseller: ${item.images.join(', ')}`);
+    if (item.images.length > 0) lines.push(`- Görseller: ${item.images.map(imageLabel).join(', ')}`);
+
+    const content = contentText(item.content);
+    if (content) {
+      lines.push('');
+      lines.push(content);
+    }
   }
 
   return `${lines.join('\n')}\n`;
@@ -117,6 +153,7 @@ const STYLE = `
   article a { color: #0b57d0; text-decoration: none; }
   .facts { margin: 0 0 .55rem; color: #6e6e73; font-size: .8rem; }
   .facts span + span::before { content: ' · '; }
+  .content { margin: 0 0 .8rem; white-space: pre-wrap; }
   .note { margin: 0 0 .7rem; white-space: pre-wrap; }
   .tags { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0 0 .7rem; padding: 0; list-style: none; }
   .tags li { border: 1px solid #e0e0e5; border-radius: 4px; padding: .05rem .35rem; font-size: .74rem; color: #6e6e73; }
@@ -142,17 +179,24 @@ export function renderNotebookHtml(input: NotebookExportInput): string {
       const heading = isHttpUrl(item.url)
         ? `<a href="${e(item.url.trim())}">${e(title)}</a>`
         : `${e(title)} <span class="path">${e(item.url)}</span>`;
-      const facts = [`<span>${e(item.platform)}</span>`, `<span>${e(trDate(item.createdAt))}</span>`];
+      const facts = [
+        `<span>${e(item.platform)}</span>`,
+        `<span>${e(trDate(item.createdAt))}</span>`,
+        ...(item.author?.trim() ? [`<span>${e(item.author.trim())}</span>`] : []),
+      ];
       const tags =
         item.tags.length > 0
           ? `<ul class="tags">${item.tags.map((tag) => `<li>${e(tag)}</li>`).join('')}</ul>`
           : '';
+      const content = item.content?.trim()
+        ? `<p class="content">${e(item.content.trim())}</p>`
+        : '';
       const note = item.note?.trim() ? `<p class="note">${e(item.note.trim())}</p>` : '';
       const images = item.images
         .map((url) =>
           isHttpUrl(url)
             ? `<img src="${e(url.trim())}" alt="" loading="lazy">`
-            : `<span class="path">${e(url)}</span>`,
+            : `<span class="path">${e(imageLabel(url))}</span>`,
         )
         .join('');
       const imageBlock = images ? `<div class="images">${images}</div>` : '';
@@ -161,6 +205,7 @@ export function renderNotebookHtml(input: NotebookExportInput): string {
   <h3>${heading}</h3>
   <p class="facts">${facts.join('')}</p>
   ${tags}
+  ${content}
   ${note}
   ${imageBlock}
 </article>`;

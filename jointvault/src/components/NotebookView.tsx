@@ -137,11 +137,15 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
       .catch(() => setAiReady(false));
   }, []);
 
-  // Seçim/sıralama/arama değişince sayfa 0'a döner; yarım kalan özet düzenlemesi atılır.
+  // Seçim/sıralama/arama değişince sayfa 0'a döner. Özet düzenlemesi yalnız
+  // kategori değişince kapanır: sıralama/arama yarım taslağı çöpe atmaz.
   useEffect(() => {
     setPage(0);
-    setSummaryEditing(false);
   }, [selected, sort, appliedQuery]);
+
+  useEffect(() => {
+    setSummaryEditing(false);
+  }, [selected]);
 
   const buildSummary = async (): Promise<void> => {
     if (!selected || summaryBusy || !rows) return;
@@ -158,8 +162,8 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
       const saved = await getCategorySummary(selected);
       setSummary(saved?.summary ?? out);
       setSummaryModel(saved?.model ?? 'qwen-notebook');
-    } catch (e) {
-      setError(typeof e === 'string' ? e : e instanceof Error ? e.message : 'Özet yazılamadı.');
+    } catch {
+      notice.push({ text: 'Özet yazılamadı.', tone: 'error' });
     } finally {
       setSummaryBusy(false);
     }
@@ -176,8 +180,8 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
       setSummaryModel(null);
       setSummaryEditing(false);
       notice.push({ text: 'Özet kaydedildi.', tone: 'ok' });
-    } catch (e) {
-      setError(typeof e === 'string' ? e : e instanceof Error ? e.message : 'Özet kaydedilemedi.');
+    } catch {
+      notice.push({ text: 'Özet kaydedilemedi.', tone: 'error' });
     } finally {
       setSummaryBusy(false);
     }
@@ -194,9 +198,12 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
 
   /** Dışa aktarma kapsamı: sayfa değil, seçili kategori düğümünün tüm alt ağacı. */
   const collectExport = async (): Promise<{ input: NotebookExportInput; total: number }> => {
-    const [res, tags] = await Promise.all([
-      listNotebookItems(selected, EXPORT_LIMIT, 0, sort, query.trim()),
+    // Özet sayfa durumundan OKUNMAZ: kategori değişimi ile sayfa yüklemesi
+    // arasında eski özet yeni dosyaya yazılmasın diye kaynak yeniden çekilir.
+    const [res, tags, summaryRow] = await Promise.all([
+      listNotebookItems(selected, EXPORT_LIMIT, 0, sort, appliedQuery),
       getAllTagsByItem(),
+      selected ? getCategorySummary(selected) : Promise.resolve(null),
     ]);
     const title =
       selected === null ? 'Sınıflandırılmamış' : categoryPathOf(categories ?? [], selected) || 'Defter';
@@ -204,7 +211,7 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
       total: res.total,
       input: {
         title,
-        summary,
+        summary: summaryRow?.summary ?? null,
         generatedAt: new Date().toISOString(),
         items: res.rows.map((row) => ({
           title: row.title,
@@ -216,6 +223,8 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
           images: parseArticleImages(row)
             .map((media) => media.url)
             .filter(Boolean),
+          author: row.author,
+          content: row.content_text,
         })),
       },
     };
@@ -223,7 +232,7 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
 
   const pushExportCap = (total: number): void => {
     if (total > EXPORT_LIMIT) {
-      notice.push({ text: 'İlk 5000 kayıt dışa aktarıldı.', tone: 'info' });
+      notice.push({ text: `İlk ${EXPORT_LIMIT} kayıt dışa aktarıldı.`, tone: 'info' });
     }
   };
 

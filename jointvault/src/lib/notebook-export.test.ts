@@ -22,6 +22,8 @@ describe('renderNotebookMarkdown', () => {
           createdAt: '2026-12-01T10:00:00Z',
           tags: ['tatlı'],
           images: [],
+          author: 'aşçı',
+          content: 'Sütlü tarifin tam metni.',
         },
       ],
     });
@@ -29,6 +31,33 @@ describe('renderNotebookMarkdown', () => {
     expect(md).toContain('Sütlü tatlılar.');
     expect(md).toContain('[Sütlaç \\[tarif\\]](https://example.com/a)');
     expect(md).toContain('- Etiketler: tatlı');
+    expect(md).toContain('- Yazar: aşçı');
+    expect(md).toContain('Sütlü tarifin tam metni.');
+  });
+
+  it('markdown başlıkta HTML ve satır sonunu etkisizleştirir', () => {
+    const md = renderNotebookMarkdown({
+      title: 'Defter',
+      summary: null,
+      generatedAt: '2026-12-08T10:00:00Z',
+      items: [
+        {
+          title: '<b>x</b>\n# y',
+          url: 'https://example.com/d',
+          note: null,
+          platform: 'other',
+          createdAt: '2026-12-01T10:00:00Z',
+          tags: [],
+          images: [],
+          content: 'gövde <b>x</b>',
+        },
+      ],
+    });
+    expect(md).toContain('\\<b\\>x\\</b\\> # y');
+    expect(md).toContain('gövde \\<b\\>x\\</b\\>');
+    expect(md).not.toContain('<b>x</b>');
+    // Satır sonu başlığı bölmez: tek satır link olur.
+    expect(md).not.toContain('\n# y]');
   });
 
   it('notu satır sonlarıyla korur, görselleri listeler', () => {
@@ -44,12 +73,13 @@ describe('renderNotebookMarkdown', () => {
           platform: 'other',
           createdAt: '2026-12-01T10:00:00Z',
           tags: [],
-          images: ['https://example.com/x.jpg'],
+          images: ['https://example.com/x.jpg', 'C:\\resim\\y.png'],
         },
       ],
     });
     expect(md).toContain('birinci satır\n  ikinci satır');
-    expect(md).toContain('- Görseller: https://example.com/x.jpg');
+    expect(md).toContain('- Görseller: https://example.com/x.jpg, y.png');
+    expect(md).not.toContain('C:\\resim');
     // Başlık yoksa URL başlık olur.
     expect(md).toContain('(https://example.com/b)');
   });
@@ -114,14 +144,19 @@ describe('renderNotebookHtml', () => {
           createdAt: '2026-12-01T10:00:00Z',
           tags: ['a&b'],
           images: ['https://example.com/a.jpg', 'C:\\resim\\x.png'],
+          author: 'yazar & editör',
+          content: 'Gövde metni <b>değil</b>.',
         },
       ],
     });
     expect(html).toContain('<img src="https://example.com/a.jpg"');
     expect(html).not.toContain('<img src="C:');
-    expect(html).toContain('C:\\resim\\x.png');
+    expect(html).toContain('x.png');
+    expect(html).not.toContain('C:\\resim');
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(html).toContain('a&amp;b');
+    expect(html).toContain('yazar &amp; editör');
+    expect(html).toContain('Gövde metni &lt;b&gt;değil&lt;/b&gt;.');
   });
 
   it('javascript: URL href olarak yazılmaz', () => {

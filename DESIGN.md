@@ -339,14 +339,16 @@ diskteki dosyaya dokunmaz. Çöp, arşiv grubunda ayrı bir tam-sayfadır
 
 Defter, kategori başına okunabilir bir sayfadır: solda kategori ağacı, sağda özet ve kayıtlar.
 
-- **Özet iki kaynaklıdır:** AI (`model = 'qwen-notebook'`) veya elle (`model = null`). Elle yazma
-  her zaman erişilebilir (`Düzenle` / `Özet yaz` → `Kaydet` / `Vazgeç`); kayıt `Notice` ile
-  "Özet kaydedildi." der. Elle yazılmış özetin üstüne AI yazacaksa önce `ConfirmDialog` onay
-  ister; onay yoksa AI özeti yazılmaz.
+- **Özet iki kaynaklıdır:** AI (`model = 'qwen-notebook'`) veya elle (`model = null`). Kategori
+  sayfasında elle yazma her zaman erişilebilir (`Düzenle` / `Özet yaz` → `Kaydet` / `Vazgeç`);
+  kayıt `Notice` ile "Özet kaydedildi." der; başarısız kayıt "Özet kaydedilemedi." ile
+  bildirilir. Elle yazılmış özetin üstüne AI yazacaksa önce `ConfirmDialog` onay ister; onay
+  yoksa AI özeti yazılmaz. `Sınıflandırılmamış` sayfası şema gereği özet taşımaz.
 - **AI kapalıyken** özet yoksa deterministik sayısal özet gösterilir; elle yazma yine çalışır
   (ikinci bir "kural tabanlı mod" ekranı yok).
 - **Sayfa eylemleri:** Sağ üstte sıralama ve tek `Dışa aktar` menüsü: `Markdown`, `HTML`, `Yazdır`.
-  PDF ayrı motor değil, yazdırma penceresinden "PDF olarak kaydet"tir.
+  PDF ayrı motor değil, yazdırma penceresinden "PDF olarak kaydet"tir. Dışa aktarma sayfadaki
+  okunabilir içeriği taşır: başlık, yazar, gövde metni, not, etiketler, görseller ve link.
 - **Kapsam:** Dışa aktarma 48'lik sayfa değil, seçili kategori düğümünün **tüm alt ağacını**
   kapsar; etkin arama varsa arama süzmesi de uygulanır. 5000 kayıt sınırı vardır, aşılırsa
   `Notice` "İlk 5000 kayıt dışa aktarıldı." der.

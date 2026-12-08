@@ -274,6 +274,58 @@ describe('Defter — özeti elle düzenleme', () => {
     await click(button('Yenile'));
     expect(summarizeMock).toHaveBeenCalled();
   });
+
+  it('özet kaydı başarısızsa Notice ile söyler, taslağı korur', async () => {
+    saveSummaryMock.mockRejectedValueOnce('DB yazılamadı');
+    await mount();
+    await selectYemek();
+
+    await click(button('Düzenle'));
+    await typeInto(textarea()!, 'Kaybolmasın');
+    await click(button('Kaydet'));
+
+    expect(bodyText()).toContain('Özet kaydedilemedi');
+    expect(textarea()?.value).toBe('Kaybolmasın');
+  });
+
+  it('sıralama değişince yarım özet taslağı korunur', async () => {
+    await mount();
+    await selectYemek();
+    await click(button('Düzenle'));
+    await typeInto(textarea()!, 'Yarım taslak');
+
+    await click(button('Eski'));
+
+    expect(textarea()?.value).toBe('Yarım taslak');
+  });
+
+  it('dışa aktarma özeti sayfa durumundan değil kaynaktan okur', async () => {
+    summaryMock.mockReset();
+    summaryMock.mockResolvedValueOnce({
+      category_id: 'c1',
+      summary: 'Eski özet',
+      model: 'qwen-notebook',
+      generated_at: '2026-12-01T10:00:00.000Z',
+    });
+    summaryMock.mockResolvedValueOnce({
+      category_id: 'c1',
+      summary: 'Taze özet',
+      model: null,
+      generated_at: '2026-12-01T10:00:00.000Z',
+    });
+
+    await mount();
+    await selectYemek();
+    expect(bodyText()).toContain('Eski özet');
+
+    invokeMock.mockResolvedValue('C:\\çıktı\\yemek.md');
+    await click(button('Dışa aktar'));
+    await click(menuItem('Markdown'));
+
+    const content = invokeMock.mock.calls[0]?.[1] as { content: string };
+    expect(content.content).toContain('Taze özet');
+    expect(content.content).not.toContain('Eski özet');
+  });
 });
 
 describe('Defter — arama', () => {
@@ -299,6 +351,11 @@ describe('Defter — arama', () => {
     // Seçim değişince arama korunur.
     await selectYemek();
     expect(listMock).toHaveBeenCalledWith('c1', 48, 0, 'new', 'pizza');
+
+    // Dışa aktarma da aynı arama süzmesini ve tüm kategori kapsamını kullanır.
+    await click(button('Dışa aktar'));
+    await click(menuItem('Markdown'));
+    expect(listMock).toHaveBeenCalledWith('c1', 5000, 0, 'new', 'pizza');
 
     await click(button('Aramayı temizle'));
     await act(async () => {
@@ -331,6 +388,13 @@ describe('Defter — dışa aktarma', () => {
       filterName: 'Markdown',
       extensions: ['md'],
     });
+    // Kapsam: 48'lik sayfa değil, tüm kategori (tek sorgu, offset 0).
+    expect(listMock).toHaveBeenCalledWith('c1', 5000, 0, 'new', '');
+    // Okunabilir defter: gövde metni ve yazar da dosyaya girer.
+    const content = invokeMock.mock.calls[0]?.[1] as { content: string };
+    expect(content.content).toContain('Pizza nasıl yapılır?');
+    expect(content.content).toContain('aşçı');
+    expect(content.content).toContain('Sütlü tatlılar.');
     expect(bodyText()).toContain('Dışa aktarıldı');
   });
 

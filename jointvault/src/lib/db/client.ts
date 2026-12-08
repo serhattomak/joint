@@ -1849,14 +1849,14 @@ export async function listNotebookItems(
   const dir = sort === 'old' ? 'ASC' : 'DESC';
   // Arşivleme mantığı `listItemsPage` ile aynı: üst seçildiğinde altları da.
   const catIds = categoryId === null ? null : await resolveCategoryFilterIds(categoryId);
-  const { join, conds, params } = buildNotebookFilter(categoryId, catIds, q);
+  const { conds, params } = buildNotebookFilter(categoryId, catIds, q);
   const filter = `WHERE ${conds.join(' AND ')}`;
   const totals = await db.select<{ count: number }[]>(
-    `SELECT COUNT(*) as count FROM items i ${join} ${filter}`,
+    `SELECT COUNT(*) as count FROM items i ${filter}`,
     params,
   );
   // LIMIT/OFFSET yer tutucuları BAĞLANAN parametre sayısından türetilir:
-  // kategori süzmesindeki `IN (...)` N, arama da 1 yer tutucu tüketir;
+  // kategori süzmesi `EXISTS (… IN ($1..$N))`, arama da 1 yer tutucu tüketir;
   // indeksi sabit yazmak N>=2'de kategori UUID'sini (TEXT) LIMIT'e bağlar ve
   // SQLITE_MISMATCH (kod 20) verir. Yalnız alt kategorisi olan bir kategori
   // seçilince tetiklenir; N=1'de sabit indeks tesadüfen doğrudur.
@@ -1874,7 +1874,6 @@ export async function listNotebookItems(
     `SELECT i.*, a.content_text, a.content_markdown, a.images_json, a.videos_json, a.author, a.published_at
      FROM items i
      LEFT JOIN item_articles a ON a.item_id = i.id
-     ${join}
      ${filter}
      ORDER BY i.created_at ${dir}
      LIMIT $${base} OFFSET $${base + 1}`,

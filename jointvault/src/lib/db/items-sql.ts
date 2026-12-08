@@ -85,20 +85,25 @@ export function listItemIdsSql(
  * kimliklerle) ve Türkçe katlamalı arama. `$N` indeksleri kategori
  * kimliklerinden sonra devam eder; LIMIT/OFFSET çağıranda `params.length`ten
  * türetilir (notebook-sql.test.ts bunu gerçek SQLite ile çivler).
+ *
+ * Kategori süzmesi `EXISTS` ile kurulur, JOIN ile değil: bir kayıt iki
+ * kategoriye bağlı kaldığında (birleştirme sonrası oturum içi durum) JOIN
+ * satırı çoğaltır, sayımı şişirir ve dışa aktarmaya kopya yazdırır.
  */
 export function buildNotebookFilter(
   categoryId: string | null,
   categoryIds: string[] | null,
   query = '',
-): { join: string; conds: string[]; params: unknown[] } {
-  const join = categoryId === null ? '' : 'JOIN item_categories ic ON ic.item_id = i.id';
+): { conds: string[]; params: unknown[] } {
   const conds: string[] = ['i.deleted_at IS NULL'];
   const params: unknown[] = [];
   if (categoryId === null) {
     conds.push('NOT EXISTS (SELECT 1 FROM item_categories c WHERE c.item_id = i.id)');
   } else {
     const ids = categoryIds && categoryIds.length > 0 ? categoryIds : [categoryId];
-    conds.push(`ic.category_id IN (${inPlaceholders(ids.length, 1)})`);
+    conds.push(
+      `EXISTS (SELECT 1 FROM item_categories ic WHERE ic.item_id = i.id AND ic.category_id IN (${inPlaceholders(ids.length, 1)}))`,
+    );
     params.push(...ids);
   }
   const term = query.trim() ? normalizeSearchText(query) : '';
@@ -106,7 +111,7 @@ export function buildNotebookFilter(
     conds.push(`i.search_text LIKE $${params.length + 1} ESCAPE '\\'`);
     params.push(`%${escapeLike(term)}%`);
   }
-  return { join, conds, params };
+  return { conds, params };
 }
 
 /**

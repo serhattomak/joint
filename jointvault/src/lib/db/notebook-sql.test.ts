@@ -75,6 +75,10 @@ beforeAll(async () => {
   db.exec("INSERT INTO items (id,url,platform,search_text) VALUES ('p4','https://p4','x','yuzde 100 islem')");
   db.exec("INSERT INTO item_categories (item_id,category_id) VALUES ('p1','yemek')");
   db.exec("INSERT INTO item_categories (item_id,category_id) VALUES ('p3','yemek')");
+  // Aynı kayıt iki kategoriye bağlı kalırsa (birleştirme sonrası oturum içi
+  // durum) sayfa ve dışa aktarma satırı ÇOĞALTMAMALI.
+  db.exec("INSERT INTO categories (id,name,parent_id) VALUES ('yemek-alt','Yemek Alt','yemek')");
+  db.exec("INSERT INTO item_categories (item_id,category_id) VALUES ('p1','yemek-alt')");
 });
 
 /** Üretimdeki kural: LIMIT/OFFSET indeksleri bağlanan parametre sayısından türer. */
@@ -121,12 +125,21 @@ describe('listNotebookItems — LIMIT/OFFSET yer tutucu aritmetiği', () => {
 
 /** Üretim süzmesi + gerçek sayfalama: `listNotebookItems` ile aynı $N aritmetiği. */
 const notebookPage = (categoryId: string | null, categoryIds: string[] | null, q: string): string[] => {
-  const { join, conds, params } = buildNotebookFilter(categoryId, categoryIds, q);
+  const { conds, params } = buildNotebookFilter(categoryId, categoryIds, q);
   const base = params.length + 1;
-  const sql = `SELECT i.id FROM items i ${join} WHERE ${conds.join(' AND ')}
+  const sql = `SELECT i.id FROM items i WHERE ${conds.join(' AND ')}
     ORDER BY i.created_at DESC LIMIT $${base} OFFSET $${base + 1}`;
   const rows = db.prepare(bindPluginStyle(sql, [...params, 48, 0])).all() as { id: string }[];
   return rows.map((r) => r.id).sort();
+};
+
+/** Sayım sorgusu da aynı süzmeden geçer: "N kayıt" ve 5000 uyarısının kaynağı. */
+const notebookCount = (categoryId: string | null, categoryIds: string[] | null, q: string): number => {
+  const { conds, params } = buildNotebookFilter(categoryId, categoryIds, q);
+  const row = db
+    .prepare(bindPluginStyle(`SELECT COUNT(*) AS n FROM items i WHERE ${conds.join(' AND ')}`, params))
+    .get() as { n: number };
+  return row.n;
 };
 
 describe('listNotebookItems — arama parametresi (q)', () => {
@@ -161,5 +174,16 @@ describe('listNotebookItems — arama parametresi (q)', () => {
 
   it('boşluktan ibaret q filtre uygulamaz', () => {
     expect(notebookPage(null, null, '   ')).toEqual(['p2', 'p4']);
+  });
+
+  it('sayım ve satır aynı süzmeden geçer; q sayımı da süzer', () => {
+    expect(notebookCount('yemek', ['yemek'], '')).toBe(2);
+    expect(notebookCount('yemek', ['yemek'], 'pizza')).toBe(1);
+  });
+
+  it('kategori ağacında çift atama satırı çoğaltmaz', () => {
+    // p1 hem yemek hem yemek-alt üyesi: tek satır dönmeli, sayım da 2 olmalı.
+    expect(notebookPage('yemek', ['yemek', 'yemek-alt'], '')).toEqual(['p1', 'p3']);
+    expect(notebookCount('yemek', ['yemek', 'yemek-alt'], '')).toBe(2);
   });
 });
