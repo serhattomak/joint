@@ -23,7 +23,7 @@ describe('popup / options ayrımı', () => {
     expect(options).toContain('id="capture-permission"');
   });
 
-  it('iki sayfa da ortak ui.css kullanır, satır içi stil taşımaz', () => {
+  it('iki sayfa da ortak ui.css kullanır; popup satır içi stil taşımaz', () => {
     const popup = read('popup.html');
     const options = read('options.html');
     const css = read('ui.css');

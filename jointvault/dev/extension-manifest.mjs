@@ -41,7 +41,10 @@ const REQUIRED_HOSTS = ['http://127.0.0.1:48120/*'];
 const ALL_SITES = '*://*/*';
 
 const sameSet = (a, b) =>
-  Array.isArray(a) && a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
+  Array.isArray(a) &&
+  a.length === b.length &&
+  [...a].sort((x, y) => String(x).localeCompare(String(y))).join('|') ===
+    [...b].sort((x, y) => String(x).localeCompare(String(y))).join('|');
 
 const dirOf = (extensionDir) =>
   extensionDir instanceof URL ? fileURLToPath(extensionDir) : extensionDir;

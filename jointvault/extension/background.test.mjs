@@ -32,6 +32,7 @@ function fakeChrome(store) {
   const tabUpdatedListeners = [];
   const tabActivatedListeners = [];
   const storageChangedListeners = [];
+  const installedListeners = [];
   const calls = {
     cancel: [],
     erase: [],
@@ -52,6 +53,7 @@ function fakeChrome(store) {
     tabUpdatedListeners,
     tabActivatedListeners,
     storageChangedListeners,
+    installedListeners,
     calls,
     setActiveTab: (tab) => {
       activeTab = tab;
@@ -78,7 +80,7 @@ function fakeChrome(store) {
       },
       runtime: {
         onStartup: { addListener: () => {} },
-        onInstalled: { addListener: () => {} },
+        onInstalled: { addListener: (fn) => installedListeners.push(fn) },
         onMessage: { addListener: (fn) => messageListeners.push(fn) },
       },
       permissions: {
@@ -251,6 +253,23 @@ describe('background.js bekleyen kuyruk rozeti', () => {
       expect(chromeStub.calls.badges.at(-1)).toEqual({ tabId: 5, text: '1' });
       expect(chromeStub.calls.titles.at(-1)).toEqual({ tabId: 5, title: '1 kaynak' });
     });
+  });
+
+  it('güncellemede izin bildirimi bir kez işaretlenir', async () => {
+    const store = {};
+    const { chromeStub } = await loadWorker(store, async () => RAW);
+    chromeStub.installedListeners[0]({ reason: 'update' });
+    await vi.waitFor(() => {
+      expect(store.extPermissionsNotice).toBe(true);
+    });
+  });
+
+  it('izin değişim mesajı arka planı tazeler ve ok döner', async () => {
+    const { chromeStub } = await loadWorker({}, async () => RAW);
+    const result = await new Promise((resolve) => {
+      chromeStub.messageListeners[0]({ type: 'jv-permissions-changed' }, {}, resolve);
+    });
+    expect(result).toEqual({ ok: true });
   });
 });
 

@@ -759,6 +759,19 @@
       outline-offset: 2px;
     }
 
+    /* Ana anahtar kapalıyken alt öğeler devre dışı: renk soluk, imleç yasak. */
+    .switch input:disabled + .switch-track {
+      opacity: 0.45;
+    }
+
+    .switch input:disabled ~ .switch-label {
+      opacity: 0.5;
+    }
+
+    .switch:has(input:disabled) {
+      cursor: not-allowed;
+    }
+
     .switch-label {
       font-size: 0.875rem;
       font-weight: 500;
