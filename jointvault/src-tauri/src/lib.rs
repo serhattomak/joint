@@ -62,6 +62,7 @@ pub fn run() {
       phone::phone_access_rename_device,
       phone::phone_access_revoke,
       settings::get_download_dir,
+      tray::show_main_window,
       similarity::dedupe_candidates,
       storage::scan_storage,
     settings::app_data_path,

@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 /**
@@ -24,6 +25,13 @@ export function notify(title: string, body: string, onClick?: () => void): boole
   try {
     const n = new Notification(title, { body, icon: '/favicon.svg' });
     n.onclick = () => {
+      try {
+        // Windows ön plan kısıtı için Rust tarafındaki raise_main_window:
+        // gizli/tepside pencereyi gösterir, öne getirir, odağı verir.
+        void invoke('show_main_window').catch(() => undefined);
+      } catch {
+        /* Tauri bağlamı yoksa (test/tarayıcı) yutulur. */
+      }
       try {
         void getCurrentWindow().setFocus().catch(() => undefined);
       } catch {

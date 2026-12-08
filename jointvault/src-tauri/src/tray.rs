@@ -69,6 +69,14 @@ fn show_main(app: &tauri::AppHandle) {
     raise_main_window(app);
 }
 
+/// Ön yüzden çağrılabilir: arka plan bildirimine tıklanınca pencereyi öne
+/// getirir (tep side gizliyken `setFocus` tek başına Windows ön plan kısıtına
+/// takılır; `raise_main_window` kısa süreli always-on-top ile bunu aşar).
+#[tauri::command]
+pub fn show_main_window(app: tauri::AppHandle) {
+    raise_main_window(&app);
+}
+
 /// Pencere [X] ile kapatılınca gizlensin mi? Telefon erişimi açıkken pencere
 /// kapatılsa bile uygulama tepside çalışmaya devam eder: telefon sunucusu
 /// pencere olmadan da ayakta kalmalıdır (kapatma tercihinden bağımsız).
