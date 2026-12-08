@@ -382,7 +382,10 @@ React kabuğu, Tailwind build'i veya ayrı asset hattı yoktur. Renkler `jointva
   kalır. Onay iki dokunuştur; `alert`/`confirm` kullanılmaz.
 - **Durum dili:** boş, hata ve çevrimdışı durumları tek satır Türkçedir; renk tek başına anlam
   taşımaz (ikon + sözcük). Token yoksa sekmeler kilitlidir ve eşleşme formu görünür.
-- Yeni telefon kontrolü eklerken bu sözlüğü ve `jointvault/docs/phone-access.md` sözleşmesini
+- **Bağlantı:** düz HTTP'dir; **karar verildi:** HTTP'de kalınır, PWA/HTTPS bilinçli
+  olarak kapsam dışıdır. Yalnız güvenilir LAN'da açılır; ayrıntı
+  `jointvault/dev/phone-access.md`.
+- Yeni telefon kontrolü eklerken bu sözlüğü ve `jointvault/dev/phone-access.md` sözleşmesini
   kullan; masaüstü `ui/*` bileşenlerini telefon sayfasına taşıma.
 
 ## Filtre paneli

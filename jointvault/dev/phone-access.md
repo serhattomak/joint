@@ -5,6 +5,8 @@ indirmeleri görmesini sağlar. Sunucu yeni değildir: mevcut axum köprüsü
 (`127.0.0.1:48120`) genişletilir; ikinci bir port açılmaz.
 
 > **HTTPS yok (v1).** Trafik düz HTTP'dir. Yalnız güvendiğiniz ağlarda açın.
+> **v3 kararı:** Telefon erişimi bilinçli olarak HTTP'de kalır; HTTPS/PWA kapsam
+> dışıdır (bkz. "v3 kararları").
 > Arayüz bunu her zaman yazar: "Güvenilmeyen ağlarda kullanmayın".
 
 ## Açma / kapama
@@ -331,7 +333,7 @@ v1/v2 sözleşmesi aynen geçerlidir; aşağıdakiler eklenmiştir.
 ### Bilinen sınırlar (v3)
 
 - HTTPS/TLS ve PWA/service worker yok; trafik düz HTTP, kimlik Bearer (LAN içi).
-  Karar ve spike için aşağıdaki "v3 kararları" bölümü.
+  **Karar verildi:** HTTP'de kalınır; PWA/HTTPS kapsam dışı (aşağıdaki "v3 kararları").
 - WebSocket yok; telefon durumu 3 sn, transferler 2 sn yoklar.
 - Silme kaydı çöpe taşır; telefondan kalıcı silme/çöp boşaltma yoktur.
 - Etiket ekleme serbest metindir; telefon tarafında etiket önerisi/otomatik
@@ -343,10 +345,11 @@ v1/v2 sözleşmesi aynen geçerlidir; aşağıdakiler eklenmiştir.
 
 ## v3 kararları (HTTPS/PWA ve WebSocket)
 
-### HTTPS/PWA spike — uygulanmadı
+### HTTPS/PWA — karar verildi: HTTP'de kalınır
 
-P2-7 kapsamında HTTPS/PWA **uygulanmaz**; karar kullanıcıya aittir. Spike
-karşılaştırması:
+**Karar (2026-12-08):** Telefon erişimi HTTP'de kalır; PWA/HTTPS bilinçli olarak
+kapsam dışıdır. HTTPS/PWA uygulaması başlatılmadı ve başlatılmayacak. Kararın
+dayanağı spike karşılaştırması:
 
 | Seçenek | Efor | Sürtünme | Güvenlik | Not |
 |---|---|---|---|---|
@@ -355,12 +358,13 @@ karşılaştırması:
 | Ters proxy / Tailscale | Orta | Orta (her iki cihaza uygulama/hesap) | Uçtan uca şifreli, tanınmış sertifika | `tailscale serve` ile `https://<makine>.<tailnet>.ts.net`; telefona sertifika kurulmaz. İnternet/hesap bağımlılığı; tamamen çevrimdışı LAN'da çalışmaz. Yerel Caddy iç CA'sı yine telefona CA kurulumu ister. |
 | Genel alan adı + DNS-01 sertifika | Yüksek | Orta | Tanınmış sertifika | Alan adı, DNS API'si ve internet gerekir; "bulutsuz, hesapsız" vaadiyle çelişir. |
 
-**Öneri:** HTTP'de kalınır; PWA/service worker ertelenir. Gerekçe: tek
-kullanıcılı güvenilir LAN, mevcut cihaz token'ı + Host/Origin kapıları ve sıfır
-kurulum sürtünmesi. Uzaktan erişim veya PWA gerçek bir ihtiyaç olursa **önce
-Tailscale Serve** değerlendirilir (tanınmış sertifika, telefona CA kurulmaz);
-kendinden imzalı sertifika yalnız çevrimdışı zorunlu senaryoda, kurulum
-rehberiyle ikinci seçenektir.
+**Karar verildi:** HTTP'de kalınır; PWA/service worker bilinçli olarak kapsam
+dışıdır. Gerekçe: tek kullanıcılı güvenilir LAN, mevcut cihaz token'ı +
+Host/Origin kapıları ve sıfır kurulum sürtünmesi. Uzaktan erişim veya PWA
+gelecekte gerçek bir ihtiyaç olursa yeniden değerlendirilir; o durumda **önce
+Tailscale Serve** (tanınmış sertifika, telefona CA kurulmaz); kendinden imzalı
+sertifika yalnız çevrimdışı zorunlu senaryoda, kurulum rehberiyle ikinci
+seçenektir. Bu fazda HTTPS/PWA kodu yazılmadı.
 
 ### WebSocket mi polling mi?
 

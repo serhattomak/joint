@@ -65,9 +65,10 @@ Rakip bir ürünün dürüstçe kopyalayamayacağı mekanizma: **kaydetme, indir
   kalıcı silme yoktur, dosya diskte kalır. Kütüphane video/ses süresini
   gösterir (ffprobe bir kez ölçer, `items.duration_ms` önbelleği). Aynı içerik
   eşzamanlı yüklenirse tek arşiv kaydı oluşur (`phone_uploads` + transaction).
-  Trafik düz HTTP'dir; HTTPS/PWA kararı bekliyor (spike önerisi: HTTP'de kal,
-  gerekirse Tailscale Serve). WebSocket yok; durum polling ile tazelenir.
-  Ayrıntı: `jointvault/docs/phone-access.md`.
+  Trafik düz HTTP'dir; **karar verildi:** HTTP'de kalınır, PWA/HTTPS bilinçli
+  olarak kapsam dışıdır (uzaktan erişim/PWA gelecekte ihtiyaç olursa önce
+  Tailscale Serve değerlendirilir). WebSocket yok; durum polling ile tazelenir.
+  Ayrıntı: `jointvault/dev/phone-access.md`.
 - Dil: arayüzün tamamı Türkçe; `tr-TR` tarih biçimi ve Türkçe onay/uyarı metinleri.
 
 ## Capabilities and Constraints
