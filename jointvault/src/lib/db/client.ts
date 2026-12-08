@@ -3,6 +3,26 @@ import type { Category, Collection, ConversionJobRow, HybridSearchResult, Item, 
 import { base64ToVector, cosineSimilarity, type ItemChunk } from '../chunker';
 import { createRetryCache } from '../retry-cache';
 import { runAtomic } from './atomic';
+import {
+  EMPTY_TRASH_SQL,
+  PURGE_ITEM_SQL,
+  SEARCH_ITEMS_SQL,
+  TRASH_COUNT_SQL,
+  TRASH_PAGE_SQL,
+  VAULT_STATS_CATEGORIES_SQL,
+  VAULT_STATS_COLLECTIONS_SQL,
+  VAULT_STATS_PLATFORMS_SQL,
+  VAULT_STATS_TAGS_SQL,
+  VAULT_STATS_TOTALS_SQL,
+  buildItemConditions,
+  restoreItemsSql,
+  type ItemFilters,
+  type ItemSort,
+} from './items-sql';
+
+// ItemFilters/ItemSort saf SQL katmanına taşındı (items-sql.ts); tüketici
+// arayüzü değişmez — client buradan yeniden dışa aktarır.
+export type { ItemFilters, ItemSort };
 import { createBackupWith, runDailyBackupIfDue } from './backup';
 import { MIGRATIONS, runMigrations, type MigrationExecutor } from './migrations';
 import { buildMergeBlob } from './merge-sql';
@@ -186,7 +206,10 @@ export async function createItem(input: NewItem): Promise<Item> {
 
 export async function listItems(): Promise<Item[]> {
   const db = await getDb();
-  const rows = await db.select<ItemRow[]>('SELECT * FROM items ORDER BY created_at DESC');
+  // Silinmiş kayıt (çöp) normal listeye sızamaz; gören yalnız çöp sayfasıdır.
+  const rows = await db.select<ItemRow[]>(
+    'SELECT * FROM items WHERE deleted_at IS NULL ORDER BY created_at DESC',
+  );
   return rows.map(toItem);
 }
 
@@ -196,8 +219,9 @@ export async function listItems(): Promise<Item[]> {
  */
 export async function listItemUrls(): Promise<{ id: string; url: string; title: string | null }[]> {
   const db = await getDb();
+  // Tekilleştirme çöpü yok sayar: çöpteki URL yeniden kaydedilebilir.
   return db.select<{ id: string; url: string; title: string | null }[]>(
-    'SELECT id, url, title FROM items',
+    'SELECT id, url, title FROM items WHERE deleted_at IS NULL',
   );
 }
 
@@ -208,18 +232,24 @@ export async function listItemsWithRemoteThumbnail(
   const db = await getDb();
   return db.select<{ id: string; thumbnail: string }[]>(
     `SELECT id, thumbnail FROM items
-     WHERE thumbnail LIKE 'http://%' OR thumbnail LIKE 'https://%'
+     WHERE deleted_at IS NULL AND (thumbnail LIKE 'http://%' OR thumbnail LIKE 'https://%')
      LIMIT ?`,
     [limit],
   );
 }
 
-/** Yalnızca seçili kimliklerin satırları (toplu işlemler tam tabloyu çekmesin). */
-export async function listItemsByIds(ids: string[]): Promise<Item[]> {
+/**
+ * Yalnızca seçili kimliklerin satırları (toplu işlemler tam tabloyu çekmesin).
+ * `includeDeleted` yalnızca çöp sayfası gibi açıkça isteyen iç çağrıda açılır.
+ */
+export async function listItemsByIds(ids: string[], includeDeleted = false): Promise<Item[]> {
   if (ids.length === 0) return [];
   const db = await getDb();
   const inClause = ids.map((_, i) => `$${i + 1}`).join(', ');
-  const rows = await db.select<ItemRow[]>(`SELECT * FROM items WHERE id IN (${inClause})`, ids);
+  const rows = await db.select<ItemRow[]>(
+    `SELECT * FROM items WHERE id IN (${inClause})${includeDeleted ? '' : ' AND deleted_at IS NULL'}`,
+    ids,
+  );
   return rows.map(toItem);
 }
 
@@ -271,6 +301,41 @@ export async function removeItems(ids: string[]): Promise<void> {
   invalidateVectorIndex();
 }
 
+// --- çöp kutusu (yumuşak silme) ---
+
+/** Çöp sayfası: yalnız silinmişler, en yeni silinen önce. */
+export async function listTrashPage(limit: number, offset: number): Promise<{ rows: Item[]; total: number }> {
+  const db = await getDb();
+  const rows = await db.select<ItemRow[]>(TRASH_PAGE_SQL, [limit, offset]);
+  const [total] = await db.select<{ count: number }[]>(TRASH_COUNT_SQL);
+  return { rows: rows.map(toItem), total: total?.count ?? 0 };
+}
+
+/** Çöpten arşive geri getirir; ikinci kez çağrılırsa zarar vermez. */
+export async function restoreItems(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const db = await getDb();
+  await db.execute(restoreItemsSql(ids.length), [now(), ...ids]);
+}
+
+/**
+ * Çöpü tamamen boşaltır. FTS gölge tablosu FK CASCADE görmez; SQL içinde önce
+ * o temizlenir. Eski sert silme yolunun kapanmayan deliği (FTS kalıntısı)
+ * kalıcı silmede burada KAPATILIR.
+ */
+export async function emptyTrash(): Promise<void> {
+  const db = await getDb();
+  await db.execute(EMPTY_TRASH_SQL);
+  invalidateVectorIndex();
+}
+
+/** Tek kaydı çöpten kalıcı siler; arşivdeki (silinmemiş) kayda dokunmaz. */
+export async function purgeItem(id: string): Promise<void> {
+  const db = await getDb();
+  await db.execute(PURGE_ITEM_SQL, [id]);
+  invalidateVectorIndex();
+}
+
 export async function toggleFavorite(id: string): Promise<Item> {
   const db = await getDb();
   await db.execute('UPDATE items SET favorite = 1 - favorite, updated_at = $1 WHERE id = $2', [now(), id]);
@@ -282,32 +347,13 @@ export async function searchItems(q: string, limit = 50): Promise<Item[]> {
   const term = normalizeSearchText(q);
   if (!term) return [];
   const db = await getDb();
-  const rows = await db.select<ItemRow[]>(
-    "SELECT * FROM items WHERE search_text LIKE $1 ESCAPE '\\' ORDER BY created_at DESC LIMIT $2",
-    [`%${escapeLike(term)}%`, limit],
-  );
+  const rows = await db.select<ItemRow[]>(SEARCH_ITEMS_SQL, [`%${escapeLike(term)}%`, limit]);
   return rows.map(toItem);
 }
 
-export interface ItemFilters {
-  query?: string;
-  platform?: string; // 'all' or slug
-  collectionId?: string; // 'all' or id
-  categoryId?: string; // 'all' or id
-  tagId?: string; // 'all' or id
-  /** Üç durumlu favori filtresi: true = yalnız favoriler, false = yalnız favori olmayanlar. */
-  favorite?: boolean;
-  /** Üç durumlu yerel filtre: true = yalnız yerel, false = yalnız yerel olmayan. */
-  hasLocal?: boolean;
-  downloadedOnly?: boolean;
-  /** Son N gündür eklenen kayıtlar (created_at >= şimdi - N gün). */
-  sinceDays?: number;
-  sort?: ItemSort;
-}
-
-/* Sıralama beyaz listesi: SQL'e yalnızca bu sabitler girer, kullanıcı girdisi asla. */
-export type ItemSort = 'new' | 'old' | 'title' | 'title-desc';
-
+/* ItemFilters (süzme girdisi) items-sql.ts'te tanımlı, yukarıda yeniden dışa
+   aktarılır. Sıralama beyaz listesi SQL'e yalnızca bu sabitler girer, kullanıcı
+   girdisi asla. */
 export const ITEM_SORTS: readonly ItemSort[] = ['new', 'old', 'title', 'title-desc'];
 
 const SORT_SQL: Record<ItemSort, string> = {
@@ -325,43 +371,10 @@ export async function listItemsPage(
   f: ItemFilters = {},
 ): Promise<{ rows: Item[]; total: number }> {
   const db = await getDb();
-  const conds: string[] = [];
-  const params: unknown[] = [];
-  // Türkçe katlama tek yerde: `search_text` yazma anında normalize edilir,
-  // sorgu da aynı fonksiyondan geçer. `NOCASE`e güvenilmez (ASCII-only).
-  const q = f.query ? normalizeSearchText(f.query) : '';
-  if (q) {
-    conds.push("i.search_text LIKE ? ESCAPE '\\'");
-    params.push(`%${escapeLike(q)}%`);
-  }
-  if (f.platform && f.platform !== 'all') {
-    conds.push('i.platform = ?');
-    params.push(f.platform);
-  }
-  if (f.collectionId && f.collectionId !== 'all') {
-    conds.push('i.collection_id = ?');
-    params.push(f.collectionId);
-  }
-  if (f.categoryId && f.categoryId !== 'all') {
-    // Üst seçildiğinde altları da kapsanır: kayıtlar yalnızca child'a
-    // yazıldığı için "Yemek" filtresi Pizza+Çorba'yı da toplamalı.
-    const ids = await resolveCategoryFilterIds(f.categoryId);
-    conds.push(`ic.category_id IN (${ids.map(() => '?').join(',')})`);
-    params.push(...ids);
-  }
-  if (f.tagId && f.tagId !== 'all') {
-    conds.push('it.tag_id = ?');
-    params.push(f.tagId);
-  }
-  if (f.favorite === true) conds.push('i.favorite = 1');
-  if (f.favorite === false) conds.push('i.favorite = 0');
-  if (f.hasLocal === true) conds.push('i.local_path IS NOT NULL');
-  if (f.hasLocal === false) conds.push('i.local_path IS NULL');
-  if (f.downloadedOnly) conds.push("i.download_status = 'done'");
-  if (typeof f.sinceDays === 'number' && f.sinceDays > 0) {
-    conds.push('i.created_at >= ?');
-    params.push(new Date(Date.now() - f.sinceDays * 86_400_000).toISOString());
-  }
+  // Kategori ağacı kimlikleri çözülür, sonra ortak süzme üretime girilir:
+  // `deleted_at IS NULL` dahil tüm koşullar items-sql.ts'ten gelir.
+  const catIds = f.categoryId && f.categoryId !== 'all' ? await resolveCategoryFilterIds(f.categoryId) : null;
+  const { conds, params } = buildItemConditions(f, catIds);
   /*
    * Taksonomi katılımı yalnızca gerçekten gerektiğinde yapılır. LEFT JOIN
    * bire-çok olduğu için satırları çoğaltır, DISTINCT de bunları geri toplar;
@@ -1201,7 +1214,9 @@ export async function searchHybridChunks(
 
   const inItemsClause = itemIds.map((_, i) => `$${i + 1}`).join(', ');
   const itemRows = await db.select<ItemRow[]>(
-    `SELECT * FROM items WHERE id IN (${inItemsClause})`,
+    // Silinmiş kaydın chunk'ı eşleşse bile satır burada düşer: anlamsal arama
+    // çöpten dönüş yapmaz.
+    `SELECT * FROM items WHERE deleted_at IS NULL AND id IN (${inItemsClause})`,
     itemIds,
   );
   const itemMap = new Map<string, Item>();
@@ -1259,10 +1274,10 @@ export async function listCollectionsWithCounts(): Promise<CollectionWithCount[]
   const db = await getDb();
   const cols = await listCollections();
   const counts = await db.select<{ collection_id: string; count: number }[]>(
-    'SELECT collection_id, COUNT(*) as count FROM items WHERE collection_id IS NOT NULL GROUP BY collection_id',
+    'SELECT collection_id, COUNT(*) as count FROM items WHERE collection_id IS NOT NULL AND deleted_at IS NULL GROUP BY collection_id',
   );
   const previews = await db.select<{ collection_id: string; thumbnail: string }[]>(
-    'SELECT collection_id, thumbnail FROM items WHERE collection_id IS NOT NULL AND thumbnail IS NOT NULL AND thumbnail != "" ORDER BY created_at DESC',
+    'SELECT collection_id, thumbnail FROM items WHERE collection_id IS NOT NULL AND deleted_at IS NULL AND thumbnail IS NOT NULL AND thumbnail != "" ORDER BY created_at DESC',
   );
 
   const countMap = new Map<string, number>();
@@ -1287,8 +1302,12 @@ export async function listCollectionsWithCounts(): Promise<CollectionWithCount[]
 export async function listCategoriesWithCounts(): Promise<CategoryWithCount[]> {
   const db = await getDb();
   const cats = await listCategories();
+  // Sayım bağ üzerinden değil KAYIT üzerinden: çöpteki kaydın bağlantısı
+  // sayıma sızamaz.
   const counts = await db.select<{ category_id: string; count: number }[]>(
-    'SELECT category_id, COUNT(*) as count FROM item_categories GROUP BY category_id',
+    `SELECT ic.category_id, COUNT(*) as count FROM item_categories ic
+     JOIN items i ON i.id = ic.item_id AND i.deleted_at IS NULL
+     GROUP BY ic.category_id`,
   );
   const countMap = new Map<string, number>();
   for (const c of counts) countMap.set(c.category_id, c.count);
@@ -1303,7 +1322,9 @@ export async function listTagsWithCounts(): Promise<TagWithCount[]> {
   const db = await getDb();
   const tags = await listTags();
   const counts = await db.select<{ tag_id: string; count: number }[]>(
-    'SELECT tag_id, COUNT(*) as count FROM item_tags GROUP BY tag_id',
+    `SELECT it.tag_id, COUNT(*) as count FROM item_tags it
+     JOIN items i ON i.id = it.item_id AND i.deleted_at IS NULL
+     GROUP BY it.tag_id`,
   );
   const countMap = new Map<string, number>();
   for (const c of counts) countMap.set(c.tag_id, c.count);
@@ -1333,6 +1354,8 @@ export interface VaultStats {
  */
 export async function getVaultStats(): Promise<VaultStats> {
   const db = await getDb();
+  // Tüm alt sorgular (toplamlar + dağılımlar) silinmişi düşürür; SQL tek
+  // kaynağı items-sql.ts (trash-sql.test.ts birebir çalıştırır).
   const [totals] = await db.select<
     {
       total: number;
@@ -1342,33 +1365,12 @@ export async function getVaultStats(): Promise<VaultStats> {
       failed: number;
       tag_count: number;
     }[]
-  >(`SELECT
-       COUNT(*) AS total,
-       COALESCE(SUM(favorite = 1), 0) AS favorites,
-       COALESCE(SUM(download_status = 'done'), 0) AS downloaded,
-       COALESCE(SUM(download_status IN ('active','queued')), 0) AS in_flight,
-       COALESCE(SUM(download_status = 'error'), 0) AS failed,
-       (SELECT COUNT(*) FROM tags) AS tag_count
-     FROM items`);
+  >(VAULT_STATS_TOTALS_SQL);
   const [platforms, collections, categories, tags] = await Promise.all([
-    db.select<{ name: string; value: number }[]>(
-      'SELECT platform AS name, COUNT(*) AS value FROM items GROUP BY platform ORDER BY value DESC',
-    ),
-    db.select<{ name: string; value: number }[]>(
-      `SELECT c.name AS name, COUNT(i.id) AS value
-       FROM collections c JOIN items i ON i.collection_id = c.id
-       GROUP BY c.id ORDER BY value DESC LIMIT 8`,
-    ),
-    db.select<{ name: string; value: number }[]>(
-      `SELECT c.name AS name, COUNT(ic.item_id) AS value
-       FROM categories c JOIN item_categories ic ON ic.category_id = c.id
-       GROUP BY c.id ORDER BY value DESC LIMIT 8`,
-    ),
-    db.select<{ name: string; value: number }[]>(
-      `SELECT t.name AS name, COUNT(it.item_id) AS value
-       FROM tags t JOIN item_tags it ON it.tag_id = t.id
-       GROUP BY t.id ORDER BY value DESC LIMIT 8`,
-    ),
+    db.select<{ name: string; value: number }[]>(VAULT_STATS_PLATFORMS_SQL),
+    db.select<{ name: string; value: number }[]>(VAULT_STATS_COLLECTIONS_SQL),
+    db.select<{ name: string; value: number }[]>(VAULT_STATS_CATEGORIES_SQL),
+    db.select<{ name: string; value: number }[]>(VAULT_STATS_TAGS_SQL),
   ]);
 
   return {
@@ -1579,7 +1581,7 @@ export async function listItemsWithoutArticle(): Promise<Item[]> {
   const rows = await db.select<ItemRow[]>(
     `SELECT i.* FROM items i
      LEFT JOIN item_articles a ON i.id = a.item_id
-     WHERE a.item_id IS NULL
+     WHERE a.item_id IS NULL AND i.deleted_at IS NULL
      ORDER BY i.created_at DESC`,
   );
   return rows.map(toItem);
@@ -1609,7 +1611,7 @@ export async function getArticleItemIds(itemIds?: string[]): Promise<Set<string>
 export async function countDownloadedStatuses(): Promise<{ active: number; queued: number }> {
   const db = await getDb();
   const rows = await db.select<{ status: string; n: number }[]>(
-    "SELECT download_status AS status, COUNT(*) AS n FROM items WHERE download_status IN ('active','queued') GROUP BY download_status",
+    "SELECT download_status AS status, COUNT(*) AS n FROM items WHERE download_status IN ('active','queued') AND deleted_at IS NULL GROUP BY download_status",
   );
   const out = { active: 0, queued: 0 };
   for (const r of rows) {
@@ -1622,8 +1624,8 @@ export async function countDownloadedStatuses(): Promise<{ active: number; queue
 export async function listDownloadedItems(): Promise<Item[]> {
   const db = await getDb();
   const rows = await db.select<ItemRow[]>(
-    `SELECT * FROM items 
-     WHERE download_status = 'done' OR local_path IS NOT NULL OR download_status IN ('active', 'queued')
+    `SELECT * FROM items
+     WHERE deleted_at IS NULL AND (download_status = 'done' OR local_path IS NOT NULL OR download_status IN ('active', 'queued'))
      ORDER BY updated_at DESC`,
   );
   return rows.map(toItem);
@@ -1689,7 +1691,7 @@ export async function listItemsMissingCategory(): Promise<Item[]> {
   const db = await getDb();
   const rows = await db.select<ItemRow[]>(
     `SELECT i.* FROM items i
-     WHERE NOT EXISTS (SELECT 1 FROM item_categories ic WHERE ic.item_id = i.id)
+     WHERE i.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM item_categories ic WHERE ic.item_id = i.id)
      ORDER BY i.created_at DESC`,
   );
   return rows.map(toItem);
@@ -1713,7 +1715,9 @@ export async function listNotebookItems(
   // Arşivleme mantığı `listItemsPage` ile aynı: üst seçildiğinde altları da.
   const catIds = categoryId === null ? null : await resolveCategoryFilterIds(categoryId);
   const filter =
-    categoryId === null ? 'WHERE ' + where : `WHERE ic.category_id IN (${(catIds ?? []).map((_, i) => `$${i + 1}`).join(',')})`;
+    categoryId === null
+      ? 'WHERE i.deleted_at IS NULL AND ' + where
+      : `WHERE i.deleted_at IS NULL AND ic.category_id IN (${(catIds ?? []).map((_, i) => `$${i + 1}`).join(',')})`;
   const params: unknown[] = categoryId === null ? [] : (catIds ?? []);
   const totals = await db.select<{ count: number }[]>(
     `SELECT COUNT(*) as count FROM items i ${join} ${filter}`,
