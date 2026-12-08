@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
-import { BarChart3 } from 'lucide-react';
+import { BarChart3, HardDrive } from 'lucide-react';
 import {
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  Legend,
+  Line,
+  LineChart,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -14,9 +17,13 @@ import {
 } from 'recharts';
 import { PageSurface } from '@/components/ui/page-surface';
 import { Button } from '@/components/ui/button';
+import { Stamp, type StampState } from '@/components/ui/stamp';
 import { getVaultStats, type VaultStats } from '@/lib/db/client';
+import { formatBytes } from '@/lib/downloads';
 import { describeError } from '@/lib/errors';
 import { PLATFORM_META, PLATFORM_ORDER, type Platform } from '@/lib/platform';
+import { weeklySeries } from '@/lib/stats-series';
+import { scanStorage } from '@/lib/storage';
 
 interface StatsViewProps {
   refreshKey: number;
@@ -52,6 +59,9 @@ export function StatsView({ refreshKey }: StatsViewProps) {
   const [data, setData] = useState<VaultStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [storage, setStorage] = useState<{ total: number; files: number } | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [storageAttempt, setStorageAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -66,6 +76,30 @@ export function StatsView({ refreshKey }: StatsViewProps) {
       live = false;
     };
   }, [refreshKey, attempt]);
+
+  /*
+   * Depolama taraması ayrı yürür: `scan_storage` Tauri'ye bağlıdır ve
+   * yavaş/başarısız olabilir; istatistik sayıları bundan etkilenmez.
+   */
+  useEffect(() => {
+    let live = true;
+    setStorage(null);
+    setStorageError(null);
+    void scanStorage()
+      .then((files) => {
+        if (!live) return;
+        setStorage({
+          total: files.reduce((sum, file) => sum + file.size, 0),
+          files: files.length,
+        });
+      })
+      .catch((e: unknown) => {
+        if (live) setStorageError(describeError(e, 'Depolama taranamadı.'));
+      });
+    return () => {
+      live = false;
+    };
+  }, [refreshKey, storageAttempt]);
 
   if (!data) {
     return (
@@ -125,6 +159,14 @@ export function StatsView({ refreshKey }: StatsViewProps) {
     ['Etiket', data.tagCount],
   ];
 
+  const weekly = weeklySeries(data.addedDays, data.downloadedDays, new Date());
+  const healthTotal = data.downloaded + data.failed + data.paused + data.inFlight;
+  const healthRows: { label: string; value: number; stamp: StampState }[] = [
+    { label: 'Tamamlandı', value: data.downloaded, stamp: 'local' },
+    { label: 'Hata', value: data.failed, stamp: 'error' },
+    { label: 'Duraklatıldı', value: data.paused, stamp: 'paused' },
+  ];
+
   const bar = (data: { name: string; value: number }[], title: string): React.ReactNode => (
     <section className="settings-card p-3">
       <h3 className="mb-2 flex h-6 items-center border-b border-border pb-1 text-micro font-medium text-muted-foreground">{title}</h3>
@@ -158,7 +200,12 @@ export function StatsView({ refreshKey }: StatsViewProps) {
   );
 
   return (
-    <PageSurface icon={<BarChart3 strokeWidth={2} />} title="İstatistikler" width="4xl">
+    <PageSurface
+      icon={<BarChart3 strokeWidth={2} />}
+      title="İstatistikler"
+      description="Arşiv özeti, depolama, haftalık büyüme ve indirme sağlığı."
+      width="4xl"
+    >
       <div className="flex flex-col gap-4">
       <section className="settings-card max-w-2xl divide-y divide-border/70">
         <h3 className="px-3 py-1.5 text-micro font-medium text-muted-foreground">Arşiv özeti</h3>
@@ -172,6 +219,125 @@ export function StatsView({ refreshKey }: StatsViewProps) {
         ))}
       </section>
       <div className="grid gap-4 lg:grid-cols-2">
+        <section className="settings-card p-3">
+          <h3 className="mb-2 flex h-6 items-center gap-1.5 border-b border-border pb-1 text-micro font-medium text-muted-foreground">
+            <HardDrive aria-hidden className="size-3.5" />
+            Depolama
+          </h3>
+          {storageError ? (
+            <div className="flex flex-col items-start gap-2">
+              <p className="text-xs text-state-error">{storageError}</p>
+              <Button size="sm" variant="outline" onClick={() => setStorageAttempt((n) => n + 1)}>
+                Yeniden dene
+              </Button>
+            </div>
+          ) : !storage ? (
+            <p className="text-xs text-muted-foreground">Taranıyor…</p>
+          ) : (
+            <>
+              <div className="flex items-baseline justify-between gap-4">
+                <span className="text-sm">İndirme klasörü</span>
+                <span data-num className="text-sm tabular-nums">
+                  {formatBytes(storage.total)}
+                </span>
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-4">
+                <span data-num className="text-2xs text-muted-foreground">
+                  {storage.files.toLocaleString('tr-TR')} dosya
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-1.5 text-2xs"
+                  onClick={() => setStorageAttempt((n) => n + 1)}
+                >
+                  Yeniden tara
+                </Button>
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="settings-card p-3">
+          <h3 className="mb-2 flex h-6 items-center border-b border-border pb-1 text-micro font-medium text-muted-foreground">
+            İndirme sağlığı
+          </h3>
+          {healthTotal === 0 ? (
+            <p className="text-xs text-muted-foreground">İndirme verisi yok.</p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {healthRows.map((row) => (
+                <div key={row.label} className="flex items-center justify-between gap-3">
+                  <Stamp state={row.stamp}>{row.label}</Stamp>
+                  <span data-num className="ml-auto text-2xs text-muted-foreground">
+                    {row.value.toLocaleString('tr-TR')}
+                  </span>
+                  <span data-num className="w-10 text-right text-sm tabular-nums">
+                    %{Math.round((row.value / healthTotal) * 100)}
+                  </span>
+                </div>
+              ))}
+              {data.inFlight > 0 && (
+                <p className="text-2xs text-muted-foreground">
+                  {data.inFlight.toLocaleString('tr-TR')} iş sürüyor; oranlara dahil.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+
+        <section className="settings-card p-3 lg:col-span-2">
+          <h3 className="mb-2 flex h-6 items-center border-b border-border pb-1 text-micro font-medium text-muted-foreground">
+            Son 8 hafta
+          </h3>
+          {data.total === 0 ? (
+            <p className="text-xs text-muted-foreground">Veri yok.</p>
+          ) : (
+            <div className="h-56">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={weekly} margin={{ left: 0, right: 8, top: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fontSize: 11 }}
+                    stroke="var(--color-muted-foreground)"
+                  />
+                  <YAxis
+                    tick={{ fontSize: 11 }}
+                    stroke="var(--color-muted-foreground)"
+                    allowDecimals={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: 'var(--color-card)',
+                      border: '1px solid var(--color-border)',
+                      borderRadius: 8,
+                      fontSize: 12,
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Line
+                    type="monotone"
+                    dataKey="added"
+                    name="Eklenen"
+                    stroke="var(--color-primary)"
+                    strokeWidth={2}
+                    dot={false}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="downloaded"
+                    name="İndirilen"
+                    stroke="var(--color-state-acquired)"
+                    strokeWidth={2}
+                    dot={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </section>
+
         {bar(platformData, 'Platform dağılımı')}
         <section className="settings-card p-3">
           <h3 className="mb-2 flex h-6 items-center border-b border-border pb-1 text-micro font-medium text-muted-foreground">İndirme durumu</h3>

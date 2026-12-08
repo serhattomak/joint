@@ -170,9 +170,20 @@ export const VAULT_STATS_TOTALS_SQL = `SELECT
      COALESCE(SUM(favorite = 1), 0) AS favorites,
      COALESCE(SUM(download_status = 'done'), 0) AS downloaded,
      COALESCE(SUM(download_status IN ('active','queued')), 0) AS in_flight,
+     COALESCE(SUM(download_status = 'paused'), 0) AS paused,
      COALESCE(SUM(download_status = 'error'), 0) AS failed,
      (SELECT COUNT(*) FROM tags) AS tag_count
    FROM items WHERE deleted_at IS NULL`;
+
+/*
+ * Son N haftanın gün kovaları. Kesim ISO zaman damgası olarak bağlanır;
+ * karşılaştırma metinsel ama ISO/UTC yazıldığı için kronolojiktir.
+ */
+export const VAULT_STATS_ADDED_DAYS_SQL = `SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS value
+   FROM items WHERE deleted_at IS NULL AND created_at >= $1 GROUP BY day`;
+
+export const VAULT_STATS_DOWNLOADED_DAYS_SQL = `SELECT substr(updated_at, 1, 10) AS day, COUNT(*) AS value
+   FROM items WHERE deleted_at IS NULL AND download_status = 'done' AND updated_at >= $1 GROUP BY day`;
 
 export const VAULT_STATS_PLATFORMS_SQL =
   'SELECT platform AS name, COUNT(*) AS value FROM items WHERE deleted_at IS NULL GROUP BY platform ORDER BY value DESC';

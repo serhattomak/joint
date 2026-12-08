@@ -12,8 +12,10 @@ import {
   SOFT_DELETE_ITEM_SQL,
   TRASH_COUNT_SQL,
   TRASH_PAGE_SQL,
+  VAULT_STATS_ADDED_DAYS_SQL,
   VAULT_STATS_CATEGORIES_SQL,
   VAULT_STATS_COLLECTIONS_SQL,
+  VAULT_STATS_DOWNLOADED_DAYS_SQL,
   VAULT_STATS_PLATFORMS_SQL,
   VAULT_STATS_TAGS_SQL,
   VAULT_STATS_TOTALS_SQL,
@@ -44,6 +46,7 @@ import {
 } from './smart-collections-sql';
 import { moveCollectionPositions, type CollectionDirection } from '../collection-order';
 import { parseSmartFilter, serializeSmartFilter } from '../smart-filter';
+import { statsCutoffIso, type DayCount } from '../stats-series';
 import { getVectorIndex, invalidateVectorIndex } from '../vector-cache';
 import { MAX_DEPTH, validateCategoryCreate, validateCategoryMove } from '../taxonomy-tree';
 import { escapeLike, normalizeSearchText } from '../search-text';
@@ -1599,12 +1602,16 @@ export interface VaultStats {
   favorites: number;
   downloaded: number;
   inFlight: number;
+  paused: number;
   failed: number;
   tagCount: number;
   platforms: { name: string; value: number }[];
   collections: { name: string; value: number }[];
   categories: { name: string; value: number }[];
   tags: { name: string; value: number }[];
+  /** Son 8 haftanın gün kovaları; haftalara `weeklySeries` çevirir. */
+  addedDays: DayCount[];
+  downloadedDays: DayCount[];
 }
 
 /**
@@ -1621,15 +1628,19 @@ export async function getVaultStats(): Promise<VaultStats> {
       favorites: number;
       downloaded: number;
       in_flight: number;
+      paused: number;
       failed: number;
       tag_count: number;
     }[]
   >(VAULT_STATS_TOTALS_SQL);
-  const [platforms, collections, categories, tags] = await Promise.all([
+  const cutoff = statsCutoffIso(new Date());
+  const [platforms, collections, categories, tags, addedDays, downloadedDays] = await Promise.all([
     db.select<{ name: string; value: number }[]>(VAULT_STATS_PLATFORMS_SQL),
     db.select<{ name: string; value: number }[]>(VAULT_STATS_COLLECTIONS_SQL),
     db.select<{ name: string; value: number }[]>(VAULT_STATS_CATEGORIES_SQL),
     db.select<{ name: string; value: number }[]>(VAULT_STATS_TAGS_SQL),
+    db.select<DayCount[]>(VAULT_STATS_ADDED_DAYS_SQL, [cutoff]),
+    db.select<DayCount[]>(VAULT_STATS_DOWNLOADED_DAYS_SQL, [cutoff]),
   ]);
 
   return {
@@ -1637,12 +1648,15 @@ export async function getVaultStats(): Promise<VaultStats> {
     favorites: totals?.favorites ?? 0,
     downloaded: totals?.downloaded ?? 0,
     inFlight: totals?.in_flight ?? 0,
+    paused: totals?.paused ?? 0,
     failed: totals?.failed ?? 0,
     tagCount: totals?.tag_count ?? 0,
     platforms,
     collections,
     categories,
     tags,
+    addedDays,
+    downloadedDays,
   };
 }
 
