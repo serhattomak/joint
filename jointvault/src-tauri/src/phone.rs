@@ -1718,13 +1718,13 @@ pub(crate) async fn archive_item(
     )
     .await;
     match result {
-        Ok(id) => {
-            sqlx::query("COMMIT")
-                .execute(&mut *conn)
-                .await
-                .map_err(|e| format!("Arşiv işlemi tamamlanamadı: {e}"))?;
-            Ok(id)
-        }
+        Ok(id) => match sqlx::query("COMMIT").execute(&mut *conn).await {
+            Ok(_) => Ok(id),
+            Err(e) => {
+                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                Err(format!("Arşiv işlemi tamamlanamadı: {e}"))
+            }
+        },
         Err(e) => {
             let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
             Err(e)
