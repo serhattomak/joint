@@ -63,6 +63,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 flate2 = "1"
 tar = "0.4"
 tauri-plugin-single-instance = "2.4.4"
+# Pencere boyutu/konumu/maximize kalıcılığı. Tauri'de yerleşik karşılığı yok;
+# resmî eklenti. Görünürlük bayrağı kapatılır (autostart gizli açılışı ezilmesin).
+tauri-plugin-window-state = "2"
 # Windows açılışında başlatma (HKCU\...\Run). 2.6+ rustc 1.90 istiyor; MSRV 1.77.
 tauri-plugin-autostart = "=2.5.1"
 

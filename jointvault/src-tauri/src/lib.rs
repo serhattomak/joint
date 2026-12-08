@@ -29,6 +29,13 @@ mod similarity;
 mod storage;
 
 use tauri::Manager;
+use tauri_plugin_window_state::StateFlags;
+
+fn window_state_flags() -> StateFlags {
+    // Görünürlük geri yüklenmez: `--autostart` ile gizli başlayan pencere
+    // sonraki açılışta kendiliğinden görünmemeli.
+    StateFlags::all() - StateFlags::VISIBLE
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -47,6 +54,11 @@ pub fn run() {
       tauri_plugin_autostart::MacosLauncher::LaunchAgent,
       Some(vec!["--autostart"]),
     ))
+    .plugin(
+      tauri_plugin_window_state::Builder::default()
+        .with_state_flags(window_state_flags())
+        .build(),
+    )
     .manage(conversion::ConversionState::default())
     .invoke_handler(tauri::generate_handler![
       preview::fetch_preview,
@@ -195,4 +207,22 @@ pub fn run() {
         ai::cleanup_ai_servers();
       }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::window_state_flags;
+    use tauri_plugin_window_state::StateFlags;
+
+    #[test]
+    fn restores_size_position_and_maximize_but_not_visibility() {
+        let flags = window_state_flags();
+        assert!(flags.contains(StateFlags::SIZE), "boyut korunmalı");
+        assert!(flags.contains(StateFlags::POSITION), "konum korunmalı");
+        assert!(flags.contains(StateFlags::MAXIMIZED), "maximize korunmalı");
+        assert!(
+            !flags.contains(StateFlags::VISIBLE),
+            "görünürlük geri yüklenmemeli: autostart gizli açılışı ezilmemeli"
+        );
+    }
 }
