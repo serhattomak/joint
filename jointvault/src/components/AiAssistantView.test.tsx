@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { askVault, type RagResult } from '@/lib/ai';
+import { askVault, getAiStatus, type AiStatus, type RagResult } from '@/lib/ai';
 import {
   appendChatMessage,
   deleteChatMessage,
@@ -288,5 +288,22 @@ describe('Asistan — yeniden üret, düzenle, sil', () => {
     await click(allSil[allSil.length - 1]);
 
     expect(deleteChatMessage).toHaveBeenCalledWith('u1');
+  });
+
+  it('AI kapalıyken yeni mesaj kontrolleri çizilmez', async () => {
+    vi.mocked(listChatMessages).mockResolvedValue(rows());
+    vi.mocked(getAiStatus).mockResolvedValueOnce({
+      ai_enabled: false,
+      engine_available: true,
+      llm_ready: true,
+      embed_ready: true,
+    } as AiStatus);
+    await mount();
+
+    expect(document.body.textContent).toContain('AI kapalı');
+    const labels = [...document.querySelectorAll('button')].map((b) => b.textContent ?? '');
+    expect(labels.some((label) => label.includes('Durdur'))).toBe(false);
+    expect(labels.some((label) => label.includes('Düzenle'))).toBe(false);
+    expect(labels.some((label) => label.includes('Yeniden üret'))).toBe(false);
   });
 });
