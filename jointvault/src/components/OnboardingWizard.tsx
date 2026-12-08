@@ -143,9 +143,13 @@ export function OnboardingWizard({ open, onOpenChange, onOpenSettings, onSaved }
   };
 
   const close = (done: boolean): void => {
-    if (done) markOnboarded();
-    clearOnboardingStep();
-    setStep(0);
+    /* Yalnız bitir/atla tamamlar; X veya arka plana tıklamak adımı KORUR ki
+       sihirbaz kaldığı yerden devam etsin. Adım her ilerleyişte yazılır. */
+    if (done) {
+      markOnboarded();
+      clearOnboardingStep();
+      setStep(0);
+    }
     onOpenChange(false);
   };
 
