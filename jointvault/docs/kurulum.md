@@ -5,7 +5,7 @@ diskinde kalır.
 
 ## İndir ve kur
 
-1. **`JointVault_2.0.0_x64-setup.exe`** dosyasını indir ve çalıştır.
+1. **`JointVault_2.0.1_x64-setup.exe`** dosyasını indir ve çalıştır.
 2. Windows **"Windows korumalı PC'niz"** (SmartScreen) uyarısı verir. Bu beklenen bir durumdur:
    uygulama kod imzalı değil. **Ek bilgi → Yine de çalıştır** ile devam et.
 3. Kurulum **bu kullanıcı için** yapılır (yönetici izni istemez). Varsayılan konum:
@@ -13,7 +13,7 @@ diskinde kalır.
 4. Kurulum sırasında WebView2 gerekir. Windows 10 (1803+) ve Windows 11'de hazır gelir;
    gelmiyorsa kurulum onu internetten indirir.
 
-Alternatif olarak **`JointVault_2.0.0_x64_en-US.msi`** (yönetici kurulumu) kullanılabilir.
+Alternatif olarak **`JointVault_2.0.1_x64_en-US.msi`** (yönetici kurulumu) kullanılabilir.
 Taşınabilir ZIP paketi **yoktur**; Tauri'nin Windows hedefi değildir ve ayrı bir paketleme
 hattı gerektirir (karar: `docs/guncelleme.md`).
 
@@ -93,6 +93,6 @@ yazar; sorun bildirirken bunu ekleyebilirsin.
 
 ## Sürüm
 
-Bu sürüm **2.0.0**. Sürümün tek kaynağı `jointvault/package.json`'dır; kurulum dosyası adı,
+Bu sürüm **2.0.1**. Sürümün tek kaynağı `jointvault/package.json`'dır; kurulum dosyası adı,
 uygulama, `Cargo.toml`, `Cargo.lock` ve eklenti manifesti ondan senkronlanır
 (`node dev/set-version.mjs <sürüm>`).
