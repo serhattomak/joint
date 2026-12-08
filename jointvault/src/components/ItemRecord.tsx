@@ -66,12 +66,13 @@ import {
   listTags,
   removeItem,
   restoreItems,
-  setCategoriesForItem,
+  setCategoryForItem,
   setTagsForItem,
   toggleFavorite,
   updateItem,
 } from '@/lib/db/client';
-import type { Collection, Item, ItemAnalysis, ItemArticle } from '@/lib/db/types';
+import { categoryPathOf } from '@/lib/category-depth';
+import type { Category, Collection, Item, ItemAnalysis, ItemArticle } from '@/lib/db/types';
 import { QUALITY_OPTIONS, getDefaultQuality, useDownloadProgress, type DownloadQuality } from '@/lib/downloads';
 import { openExternal } from '@/lib/external';
 import { PLATFORM_META, type Platform } from '@/lib/platform';
@@ -129,7 +130,10 @@ export function ItemRecord({
   const [collectionId, setCollectionId] = useState(item.collection_id ?? '');
   const [favorite, setFavorite] = useState(item.favorite);
   const [tags, setTags] = useState<string[]>([]);
-  const [categories, setCategories] = useState<string[]>([]);
+  /* Tek kategori sözleşmesi: kaydın TEK kategorisi id olarak tutulur;
+     boş dize = kategori yok. Adlar yalnızca seçenek etiketinde yaşar. */
+  const [category, setCategory] = useState<string>('');
+  const [allCategories, setAllCategories] = useState<Category[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [quality, setQuality] = useState<DownloadQuality>(() => getDefaultQuality());
   const [busy, setBusy] = useState(false);
@@ -184,8 +188,9 @@ export function ItemRecord({
     setAiSuggestion(null);
     if (initialTab) setActiveTab(initialTab);
     void listCollections().then(setCollections);
+    void listCategories().then(setAllCategories);
     void getTagsForItem(item.id).then((ts) => setTags(ts.map((t) => t.name)));
-    void getCategoriesForItem(item.id).then((cs) => setCategories(cs.map((c) => c.name)));
+    void getCategoriesForItem(item.id).then((cs) => setCategory(cs[0]?.id ?? ''));
     void getArticleForItem(item.id).then(setArticle);
     setAnalysis(null);
     setAnalyzing(false);
@@ -319,10 +324,13 @@ export function ItemRecord({
     }
   };
 
-  const handleApplyAllSuggestions = () => {
+  const handleApplyAllSuggestions = async () => {
     if (!aiSuggestion) return;
+    /* Tek kategori sözleşmesi: önerilerden YALNIZ ilki atanır (en yüksek
+       güven); etiketler çoklu kalır. Ad mevcut değilse tek yeni kategori açılır. */
     if (aiSuggestion.categories.length > 0) {
-      setCategories((prev) => Array.from(new Set([...prev, ...aiSuggestion.categories])));
+      const cat = await getOrCreateCategory(aiSuggestion.categories[0]).catch(() => null);
+      if (cat) setCategory(cat.id);
     }
     if (aiSuggestion.tags.length > 0) {
       setTags((prev) => Array.from(new Set([...prev, ...aiSuggestion.tags])));
@@ -399,8 +407,7 @@ export function ItemRecord({
       if (favorite !== saved.favorite) await toggleFavorite(item.id);
       const tagIds = await Promise.all(tags.map((name) => getOrCreateTag(name)));
       await setTagsForItem(item.id, tagIds.map((t) => t.id));
-      const catIds = await Promise.all(categories.map((name) => getOrCreateCategory(name)));
-      await setCategoriesForItem(item.id, catIds.map((c) => c.id));
+      await setCategoryForItem(item.id, category || null);
       void indexItemChunks(saved, tags).catch(() => null);
       onChanged();
     } catch (e) {
@@ -654,14 +661,17 @@ export function ItemRecord({
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-3xs font-medium text-muted-foreground">Önerilen Kategori:</span>
                             {aiSuggestion.categories.map((cat) => {
-                              const isAdded = categories.includes(cat);
+                              /* Tek kategori: öneri adı seçili kategorinin adıyla eşleşiyorsa eklenmiş sayılır. */
+                              const currentName =
+                                allCategories.find((c) => c.id === category)?.name ?? null;
+                              const isAdded = currentName === cat;
                               return (
                                 <button
                                   key={cat}
                                   type="button"
                                   disabled={isAdded}
                                   onClick={() => {
-                                    if (!isAdded) setCategories((prev) => [...prev, cat]);
+                                    void getOrCreateCategory(cat).then((c) => setCategory(c.id));
                                   }}
                                   className={`rounded-full border px-2 py-0.5 text-3xs font-medium transition ${
                                     isAdded
@@ -876,12 +886,19 @@ export function ItemRecord({
                       />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                      <label className="text-xs font-medium text-muted-foreground">Kategoriler</label>
-                      <TagPicker
-                        selected={categories}
-                        onChange={setCategories}
-                        loadNames={listCategories}
-                        placeholder="Kategori seç veya yaz…"
+                      <label className="text-xs font-medium text-muted-foreground">Kategori</label>
+                      <Select
+                        label="Kategori"
+                        className="w-full"
+                        value={category || 'none'}
+                        onValueChange={(v) => setCategory(v === 'none' ? '' : v)}
+                        options={[
+                          { value: 'none', label: 'Kategori yok' },
+                          ...allCategories.map((c) => ({
+                            value: c.id,
+                            label: categoryPathOf(allCategories, c.id) || c.name,
+                          })),
+                        ]}
                       />
                     </div>
                   </div>

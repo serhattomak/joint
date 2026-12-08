@@ -3,6 +3,8 @@ import type { Category, Collection, ConversionJobRow, HybridSearchResult, Item, 
 import { base64ToVector, cosineSimilarity, type ItemChunk } from '../chunker';
 import { createRetryCache } from '../retry-cache';
 import { runAtomic } from './atomic';
+import { planCategoryNormalization, type CategoryAssignment } from '../category-depth';
+import { depthOf as depthOfTree } from '../taxonomy-tree';
 import {
   EMPTY_TRASH_SQL,
   PURGE_ITEM_SQL,
@@ -99,6 +101,14 @@ async function initDb(): Promise<Database> {
   /* `search_text` göçle NULL gelen eski satırlar için tek seferlik doldurma.
      Yazma yolları yeni değeri zaten üretir; burada kalan boşluk kapatılır. */
   await backfillSearchText(db);
+
+  /* Tek kategori sözleşmesi: eski çoklu atamalar açılışta en derin kategoriye
+     indirgenir (idempotent; ikinci açılışta değişecek şey kalmaz). Hata
+     uygulamayı düşürmez — işlem bir sonraki açılışta yeniden denenir ve
+     başarısız blok hiçbir kayda dokunmamış olur. */
+  await normalizeItemCategoriesDb(db).catch((error) => {
+    console.warn('[db] kategori normalizasyonu başarısız (sonraki açılışta yeniden denenecek)', error);
+  });
 
   liveDb = db;
   return db;
@@ -852,18 +862,108 @@ export async function setCategoriesForItem(item_id: string, category_ids: string
   await runAtomicSafe(db, statements.join(' '), values);
 }
 
-/** Toplu kategori ekleme: tek INSERT. */
-export async function addCategoriesToItems(itemIds: string[], categoryIds: string[]): Promise<void> {
-  if (itemIds.length === 0 || categoryIds.length === 0) return;
+/**
+ * TEK KATEGORİ sözleşmesinin yazma yolu (PRODUCT.md): kaydın mevcut ataması
+ * silinir, verilen kategori (varsa) tek başına yazılır. `null` atamayı
+ * kaldırır. Eski çoklu atamalar bir kez verildiyse en derin kalır; fazlası
+ * açılışta `normalizeItemCategories` ile indirgenir.
+ */
+export async function setCategoryForItem(
+  item_id: string,
+  category_id: string | null,
+): Promise<void> {
   const db = await getDb();
-  const itemClause = itemIds.map((_, i) => `$${i + 1}`).join(', ');
-  const catClause = categoryIds.map((_, i) => `$${itemIds.length + i + 1}`).join(', ');
-  await db.execute(
-    `INSERT OR IGNORE INTO item_categories (item_id, category_id)
-     SELECT i.id, c.id FROM items i, categories c
-     WHERE i.id IN (${itemClause}) AND c.id IN (${catClause})`,
-    [...itemIds, ...categoryIds],
+  const values: unknown[] = [item_id];
+  const statements = ['DELETE FROM item_categories WHERE item_id = $1;'];
+  if (category_id) {
+    values.push(category_id);
+    statements.push('INSERT INTO item_categories (item_id, category_id) VALUES ($1, $2);');
+  }
+  await runAtomicSafe(db, statements.join(' '), values);
+}
+
+/**
+ * `setCategoryForItem`'in toplu karşılığı: tek transaction'da tüm kimliklere
+ * AYNI kategoriyi atar (`categoryId` null ise hepsinden kaldırır). "Tüm
+ * filtrelenmiş sonucu seç" 1000+ kimlik getirebilir: SQLite değişken sınırı
+ * (999) için parçalı çalışır, her parça atomiktir.
+ */
+export async function setCategoryForItems(
+  itemIds: string[],
+  categoryId: string | null,
+): Promise<void> {
+  if (itemIds.length === 0) return;
+  const db = await getDb();
+  const CHUNK = 400;
+  for (let i = 0; i < itemIds.length; i += CHUNK) {
+    const slice = itemIds.slice(i, i + CHUNK);
+    const ph = slice.map((_, j) => `$${j + 2}`).join(', ');
+    const statements = [`DELETE FROM item_categories WHERE item_id IN (${ph});`];
+    if (categoryId) {
+      // Aynı blob'u paylaşan ikinci deyim: $1 kategori, $2.. kimlikler.
+      statements.push(
+        `INSERT INTO item_categories (item_id, category_id) SELECT id, $1 FROM items WHERE id IN (${ph});`,
+      );
+    }
+    await runAtomicSafe(db, statements.join(' '), [categoryId, ...slice]);
+  }
+}
+
+/**
+ * Eski çoklu atamaları tek kategoriye indirger: her çoklu grup için en derin
+ * kategori kalır (eşit derinlikte ad sırası), diğer atamalar düşer.
+ *
+ * Düşen atamalar veri kaybıdır ve SESSİZ kalmaz: değişiklik sayısı konsola
+ * raporlanır. İdempotenttir (planCategoryNormalization); tek atamalı kayda
+ * dokunmaz. `db` parametreli iç biçim initDb'den çağrılır (getDb orada henüz
+ * hazır değildir); dışarıdaki sarmalayıcı özgürce kullanılabilir.
+ */
+async function normalizeItemCategoriesDb(db: Database): Promise<{ changed: number }> {
+  const [rows, cats] = await Promise.all([
+    db.select<{ item_id: string; category_id: string }[]>(
+      'SELECT item_id, category_id FROM item_categories',
+    ),
+    db.select<Category[]>('SELECT * FROM categories ORDER BY name ASC'),
+  ]);
+  const nameById = new Map(cats.map((c) => [c.id, c.name]));
+  /* DB satırları yılan-dişi; sözleşmenin arayüzü deve-dişi — tek eşleme noktası. */
+  const assignments: CategoryAssignment[] = rows.map((r) => ({
+    itemId: r.item_id,
+    categoryId: r.category_id,
+  }));
+  const plan = planCategoryNormalization(
+    assignments,
+    (id) => depthOfTree(cats, id),
+    (id) => nameById.get(id) ?? id,
   );
+  if (plan.changed.length > 0) {
+    const CHUNK = 400;
+    for (let i = 0; i < plan.changed.length; i += CHUNK) {
+      const slice = plan.changed.slice(i, i + CHUNK);
+      const values: unknown[] = [];
+      const statements: string[] = [];
+      for (const target of slice) {
+        values.push(target.itemId, target.categoryId);
+        const n = values.length;
+        statements.push(
+          `DELETE FROM item_categories WHERE item_id = $${n - 1}; ` +
+            `INSERT INTO item_categories (item_id, category_id) VALUES ($${n - 1}, $${n});`,
+        );
+      }
+      await runAtomicSafe(db, statements.join(' '), values);
+    }
+    /* Rapor (R5): initDb React bağlamı dışında; kullanıcı bildirimi yok.
+       Atılan atamaların sayısı burada ve faz raporunda görünür kalır. */
+    console.info(
+      `[db] kategori normalizasyonu: ${plan.changed.length} kayıt tek kategoriye (en derin) indirgendi`,
+    );
+  }
+  return { changed: plan.changed.length };
+}
+
+/** Genel kullanım biçimi; initDb doğrudan `normalizeItemCategoriesDb` çağırır. */
+export async function normalizeItemCategories(): Promise<{ changed: number }> {
+  return normalizeItemCategoriesDb(await getDb());
 }
 
 /** Toplu koleksiyon taşıma: tek UPDATE. */

@@ -367,7 +367,10 @@ Kavramlar karışmaz; ikisi de kaydı tamamlar ama işleri farklıdır.
 - **Kayıt tek kategoriye bağlanır ve bu yaprak olmak zorunda değildir:** kayıt en derin uyan
   düğüme oturur; var olandan daha özgülse mevcut bir üstün altında **tek** yeni alt açılır.
   Seçim sorgu katmanında çözülür (`resolveCategoryFilterIds`); üst seçmek **tüm alt ağacı**
-  kapsar.
+  kapsar. Eski arşivlerde kalmış çoklu atamalar açılışta **en derin kategoriye
+  indirgenir** (eşit derinlikte kategori adı sırası deterministik seçer); düşen atamalar
+  raporlanır, sessiz kaybolmaz. Arayüz tek seçim sunar (`Select`, tam yol etiketli);
+  yazma yolu `setCategoryForItem`'tir.
 - **Derinlik en fazla 5 seviyedir.** Ağacı bozan yazımlar (kendini üst yapmak, çevrim, sınırı
   aşmak) yazımdan önce doğrulanır (`validateCategoryMove`, `validateCategoryCreate`).
 - **Taksonomide aynı anlama gelen iki ad durmaz.** Asistan mevcut listede yakın bir ad varsa

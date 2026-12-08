@@ -19,11 +19,9 @@ import { batchCategorizeItems } from '@/lib/ai';
 import { describeError } from '@/lib/errors';
 import { batchScrapeItems } from '@/lib/scraper';
 import {
-  addCategoriesToItems,
   addTagsToItems,
   createCollection,
   getDb,
-  getOrCreateCategory,
   getOrCreateTag,
   listCategories,
   listCollections,
@@ -31,9 +29,11 @@ import {
   listTags,
   removeItems,
   restoreItems,
+  setCategoryForItems,
   setCollectionForItems,
 } from '@/lib/db/client';
-import type { Collection } from '@/lib/db/types';
+import { categoryPathOf } from '@/lib/category-depth';
+import type { Category, Collection } from '@/lib/db/types';
 import { createBackup } from '@/lib/db/backup';
 
 interface BulkActionsProps {  ids: string[];
@@ -77,7 +77,9 @@ export function BulkActions({
   const [scrapeProgress, setScrapeProgress] = useState<{ current: number; total: number; title: string } | null>(null);
   const [scrapeFinished, setScrapeFinished] = useState<{ success: number; errors: number } | null>(null);
   const [tagNames, setTagNames] = useState<string[]>([]);
-  const [catNames, setCatNames] = useState<string[]>([]);
+  /* Tek kategori sözleşmesi: toplu atamada id (boş = kaldır). */
+  const [assignCategoryId, setAssignCategoryId] = useState('');
+  const [allCategories, setAllCategories] = useState<Category[]>([]);
   const [collectionId, setCollectionId] = useState('');
   const [newCollection, setNewCollection] = useState('');
   const [collections, setCollections] = useState<Collection[]>([]);
@@ -103,7 +105,8 @@ export function BulkActions({
 
   useEffect(() => {
     if (tagOpen || moveOpen) void listCollections().then(setCollections);
-  }, [tagOpen, moveOpen]);
+    if (catOpen) void listCategories().then(setAllCategories);
+  }, [tagOpen, moveOpen, catOpen]);
 
   if (ids.length === 0) return null;
 
@@ -154,17 +157,17 @@ export function BulkActions({
     }
   };
 
-  const handleAddCategories = async (): Promise<void> => {
-    if (!catNames.length) return;
+  const handleAssignCategory = async (): Promise<void> => {
     setBusy(true);
     try {
-      const cats = await Promise.all(catNames.map((n) => getOrCreateCategory(n)));
-      await addCategoriesToItems(ids, cats.map((c) => c.id));
-      setCatNames([]);
+      /* Tek kategori: mevcut atamalar düşer, seçilen tek başına yazılır.
+         "Tüm sonuç" seçiminde 1000+ kimlik tek parçalı atomik bloklara iner. */
+      await setCategoryForItems(ids, assignCategoryId || null);
+      setAssignCategoryId('');
       setCatOpen(false);
       onDone();
     } catch (e) {
-      notice.push({ text: describeError(e, 'Kategoriler eklenemedi.'), tone: 'error' });
+      notice.push({ text: describeError(e, 'Kategori atanamadı.'), tone: 'error' });
     } finally {
       setBusy(false);
     }
@@ -294,7 +297,7 @@ export function BulkActions({
           <Tags /> Etiket
         </Button>
         <Button variant="ghost" size="sm" onClick={() => setCatOpen(true)} disabled={busy}>
-          <Shapes /> Kategori
+          <Shapes /> Kategori Ata
         </Button>
         <Button variant="ghost" size="sm" onClick={() => setMoveOpen(true)} disabled={busy}>
           <FolderInput /> Taşı
@@ -327,15 +330,26 @@ export function BulkActions({
       <Dialog open={catOpen} onOpenChange={setCatOpen}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>Kategori ekle</DialogTitle>
+            <DialogTitle>Kategori ata</DialogTitle>
             <DialogDescription>
-              {ids.length} kayda eklenecek — mevcutlardan seç veya yenisini yaz.
+              {ids.length} kayda tek kategori atanır — mevcut kategorileri değiştirir.
             </DialogDescription>
           </DialogHeader>
-          <TagPicker selected={catNames} onChange={setCatNames} loadNames={listCategories} placeholder="Kategori seç veya yaz" />
+          <Select
+            label="Kategori"
+            value={assignCategoryId || 'none'}
+            onValueChange={(v) => setAssignCategoryId(v === 'none' ? '' : v)}
+            options={[
+              { value: 'none', label: 'Kategori yok (kaldır)' },
+              ...allCategories.map((c) => ({
+                value: c.id,
+                label: categoryPathOf(allCategories, c.id) || c.name,
+              })),
+            ]}
+          />
           <DialogFooter>
-            <Button onClick={() => void handleAddCategories()} disabled={busy || !catNames.length}>
-              {busy ? 'Ekleniyor…' : 'Ekle'}
+            <Button onClick={() => void handleAssignCategory()} disabled={busy}>
+              {busy ? 'Atanıyor…' : 'Ata'}
             </Button>
           </DialogFooter>
         </DialogContent>

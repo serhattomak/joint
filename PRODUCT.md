@@ -19,9 +19,11 @@ JointVault kişisel medya arşividir: linkleri tek tek veya toplu kaydeder, tara
 **Taksonomi kuralı:** Kategori bir hiyerarşidir, **en fazla 5 seviye** (üst › alt › …).
 Bir kayıt **tek** kategoriye bağlanır ve bu yaprak olmak zorunda değildir: en derin
 uyan düğüme oturur; var olandan daha özgülse mevcut bir üstün altında tek yeni alt
-açılır. Bir üst seçildiğinde **tüm alt ağacı** kapsanır. Taksonomide aynı kavramı
-taşıyan iki ad bulunmaz: asistan mevcut bir ad varsa yenisiyle değiştirmez
-("Pizza Tarifi" ve "Pizza Yapımı" ayrı kategori olmaz, ikisi de `Pizza`). Birleştirme
+açılır. Bir üst seçildiğinde **tüm alt ağacı** kapsanır. Eski sürümlerden kalma çoklu
+atamalar, uygulama açılışında **en derin kategoriye indirgenir** (eşit derinlikte
+kategori adı sırası deterministik seçer; işlem idempotenttir, düşen atamalar raporlanır).
+Taksonomide aynı kavramı taşıyan iki ad bulunmaz: asistan mevcut bir ad varsa yenisiyle
+değiştirmez ("Pizza Tarifi" ve "Pizza Yapımı" ayrı kategori olmaz, ikisi de `Pizza`). Birleştirme
 önerileri hiyerarşiye ve **imlâya duyarlıdır**: aynı kavramın iki yazımı varsa
 (`Yazilim` / `Yazılım`) doğru Türkçe yazım kanonik olur, kullanım sayısına bakılmaz.
 Etiket son tercihtir: mevcut etiketler kullanılır, yeni etiket ancak gerekçesiyle önerilir.

@@ -17,19 +17,19 @@ import { TagPicker } from '@/components/TagPicker';
 import {
   createItem,
   getCategoriesForItem,
-  getOrCreateCategory,
   getOrCreateTag,
   getTagsForItem,
   listCategories,
   listCollections,
   listItemUrls,
   listTags,
-  setCategoriesForItem,
+  setCategoryForItem,
   setTagsForItem,
   toggleFavorite,
   updateItem,
 } from '@/lib/db/client';
-import type { Collection, Item } from '@/lib/db/types';
+import { categoryPathOf } from '@/lib/category-depth';
+import type { Category, Collection, Item } from '@/lib/db/types';
 import { detectPlatform, fetchPreview } from '@/lib/platform';
 import { scrapeAndStoreArticle } from '@/lib/scraper';
 import { cacheThumbnail } from '@/lib/thumbnails';
@@ -58,9 +58,11 @@ export function AddItemDialog({
   const [thumbnail, setThumbnail] = useState<string | null>(null);
   const [collectionId, setCollectionId] = useState('');
   const [tags, setTags] = useState<string[]>([]);
-  const [categories, setCategories] = useState<string[]>([]);
+  /* Tek kategori sözleşmesi: id olarak tutulur; boş dize = kategori yok. */
+  const [category, setCategory] = useState('');
   const [favorite, setFavorite] = useState(false);
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [allCategories, setAllCategories] = useState<Category[]>([]);
   const [fetching, setFetching] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,11 +77,12 @@ export function AddItemDialog({
     setCollectionId(initial?.collection_id ?? '');
     setFavorite(initial?.favorite ?? false);
     setTags([]);
-    setCategories([]);
+    setCategory('');
     void listCollections().then(setCollections);
+    void listCategories().then(setAllCategories);
     if (initial) {
       void getTagsForItem(initial.id).then((ts) => setTags(ts.map((t) => t.name)));
-      void getCategoriesForItem(initial.id).then((cs) => setCategories(cs.map((c) => c.name)));
+      void getCategoriesForItem(initial.id).then((cs) => setCategory(cs[0]?.id ?? ''));
     }
   }, [open, initial, initialUrl]);
 
@@ -140,8 +143,7 @@ export function AddItemDialog({
       if (favorite !== saved.favorite) await toggleFavorite(saved.id);
       const tagIds = await Promise.all(tagNames.map((name) => getOrCreateTag(name)));
       await setTagsForItem(saved.id, tagIds.map((t) => t.id));
-      const catIds = await Promise.all(categories.map((name) => getOrCreateCategory(name)));
-      await setCategoriesForItem(saved.id, catIds.map((c) => c.id));
+      await setCategoryForItem(saved.id, category || null);
 
       // Arka planda sayfa içeriğini kazı ve FTS5/AI indeksine ekle
       void scrapeAndStoreArticle(saved.id, saved.url).then(onSaved).catch((err) => {
@@ -216,12 +218,18 @@ export function AddItemDialog({
           <Field label="Etiketler">
             <TagPicker selected={tags} onChange={setTags} loadNames={listTags} placeholder="Etiket seç veya yaz" />
           </Field>
-          <Field label="Kategoriler">
-            <TagPicker
-              selected={categories}
-              onChange={setCategories}
-              loadNames={listCategories}
-              placeholder="Kategori seç veya yaz (Teknoloji, Spor…)"
+          <Field label="Kategori">
+            <Select
+              label="Kategori"
+              value={category || 'none'}
+              onValueChange={(v) => setCategory(v === 'none' ? '' : v)}
+              options={[
+                { value: 'none', label: 'Kategori yok' },
+                ...allCategories.map((c) => ({
+                  value: c.id,
+                  label: categoryPathOf(allCategories, c.id) || c.name,
+                })),
+              ]}
             />
           </Field>
           {error && <p className="text-micro text-state-error">{error}</p>}
