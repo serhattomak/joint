@@ -1,6 +1,39 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_shell::process::CommandEvent;
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
+
+/*
+ * SÜREN yt-dlp süreçleri: item_id anahtarlı registry. Duraklat = süreci
+ * öldürmek (dosya ve `.part` diskte kalır); Devam yeni bir `download_media`
+ * çağrısıdır ve `--continue` kaldığı yerden sürer. Kayıt hangi yoldan
+ * dönülürse dönülsün `run_sidecar` sonunda temizlenir; böylece bitmiş işin
+ * kaydı sızmaz ve iki kez öldürülmez.
+ */
+static MEDIA_CHILDREN: Mutex<Option<HashMap<String, CommandChild>>> = Mutex::new(None);
+
+/// Anahtarı registry'den tek atomik adımda alır. Jenerik: testte gerçek
+/// `CommandChild` üretmeden aynı semantik çivilenir.
+fn remove_key<T>(map: &Mutex<Option<HashMap<String, T>>>, key: &str) -> Option<T> {
+    map.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_mut()
+        .and_then(|m| m.remove(key))
+}
+
+/// Duraklat: süren işin yt-dlp sürecini öldürür. Dönen `true` süreç gerçekten
+/// durduruldu demektir; `false` iş zaten bitmiş/başlamamış olabilir — o zaman
+/// çağıran durumu `paused` yazmamalıdır (biten işin `done` durumu ezilmesin).
+#[tauri::command]
+pub fn cancel_media_download(item_id: String) -> Result<bool, String> {
+    match remove_key(&MEDIA_CHILDREN, &item_id) {
+        // Süreç arada kendiliğinden bitmişse kill hata verir: durum yalan
+        // söylenmez, çağıran `false` ile kendi akışına döner.
+        Some(child) => Ok(child.kill().is_ok()),
+        None => Ok(false),
+    }
+}
 
 // Sequential queue: one active download. A second call blocks on `lock()`
 // until the running one finishes; the frontend marks that item `queued` at
@@ -178,6 +211,9 @@ pub async fn download_media(app: AppHandle, payload: serde_json::Value) -> Resul
 
     let mut args: Vec<String> = vec![
         "--newline".to_string(),
+        // Kısmi `.part` dosyasını sürdür: duraklatma süreci öldürür, dosya
+        // kalır; Devam aynı komutla kaldığı yerden iner. `--no-part` EKLEME.
+        "--continue".to_string(),
         "--progress".to_string(),
         "--no-playlist".to_string(),
         "--print".to_string(),
@@ -227,13 +263,31 @@ async fn run_sidecar(
     yt_dlp: &std::path::Path,
     args: Vec<String>,
 ) -> Result<String, String> {
-    let (mut rx, _child) = app
+    let (mut rx, child) = app
         .shell()
         .command(yt_dlp.to_string_lossy().to_string())
         .args(args)
         .spawn()
         .map_err(|e| e.to_string())?;
 
+    MEDIA_CHILDREN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(item_id.to_string(), child);
+
+    let result = collect_sidecar_events(app, item_id, &mut rx).await;
+    // Hangi yoldan dönülürse dönülsün kayıt temizlenir; bitmiş işin süreci
+    // registry'de kalmaz (Duraklat artık onu bulamaz, doğrusu da bu).
+    let _ = remove_key(&MEDIA_CHILDREN, item_id);
+    result
+}
+
+async fn collect_sidecar_events(
+    app: &AppHandle,
+    item_id: &str,
+    rx: &mut tauri::async_runtime::Receiver<CommandEvent>,
+) -> Result<String, String> {
     let mut last_err = String::new();
     let mut candidate: Option<String> = None;
     while let Some(event) = rx.recv().await {
@@ -474,4 +528,37 @@ pub async fn list_formats(app: AppHandle, payload: serde_json::Value) -> Result<
         });
     }
     Ok(opts)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remove_key;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    /*
+     * Registry'nin saf çekirdeği: `CommandChild` gerçek süreç olmadan
+     * üretilemez, bu yüzden anahtar işlemleri jenerik yardımcıyla çivilenir.
+     * Duraklat'ın doğruluğu buna bağlı: iş bitince kayıt temizlenmeli, iki kez
+     * alınmamalı, başka anahtarlar dokunulmamalı.
+     */
+    #[test]
+    fn remove_key_matches_entry_and_leaves_others() {
+        let map: Mutex<Option<HashMap<String, u8>>> = Mutex::new(Some(HashMap::from([
+            ("a".to_string(), 1u8),
+            ("b".to_string(), 2u8),
+        ])));
+
+        assert_eq!(remove_key(&map, "a"), Some(1));
+        assert_eq!(remove_key(&map, "a"), None, "aynı anahtar ikinci kez alınmaz");
+        assert_eq!(remove_key(&map, "yok"), None);
+        assert_eq!(remove_key(&map, "b"), Some(2));
+        assert_eq!(remove_key(&map, "b"), None);
+    }
+
+    #[test]
+    fn remove_key_on_empty_registry_is_none() {
+        let map: Mutex<Option<HashMap<String, u8>>> = Mutex::new(None);
+        assert_eq!(remove_key(&map, "x"), None);
+    }
 }

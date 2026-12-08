@@ -87,6 +87,7 @@ pub fn run() {
       settings::set_download_settings,
       settings::unique_path,
       download::download_media,
+      download::cancel_media_download,
       download::list_formats,
       convert::convert_media,
       conversion::convert_file,
