@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
 import { ExternalLink } from 'lucide-react';
+import type { Update } from '@tauri-apps/plugin-updater';
 import { ConfirmDialog } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { SettingRow } from '@/components/ui/field';
+import { Progress } from '@/components/ui/progress';
 import { openExternal } from '@/lib/external';
 import { writeClipboardText } from '@/lib/clipboard';
 import { getHealth } from '@/lib/health';
@@ -18,6 +20,15 @@ import {
   type AppPaths,
 } from '@/lib/about';
 import { checkLatestRelease, type LatestRelease } from '@/lib/update';
+import {
+  findUpdate,
+  formatBytes,
+  installUpdate,
+  restartApp,
+  updateInfo,
+  type DownloadProgress,
+  type UpdateInfo,
+} from '@/lib/updater';
 
 const EMPTY_PATHS: AppPaths = {
   data: null,
@@ -29,9 +40,12 @@ const EMPTY_PATHS: AppPaths = {
 type UpdateState =
   | { kind: 'idle' }
   | { kind: 'checking' }
-  | { kind: 'up-to-date'; tag: string }
-  | { kind: 'available'; release: LatestRelease }
+  | { kind: 'up-to-date'; version: string }
+  | { kind: 'available'; update: Update; info: UpdateInfo }
+  | { kind: 'downloading'; info: UpdateInfo; progress: DownloadProgress }
+  | { kind: 'installed'; version: string }
   | { kind: 'none' }
+  | { kind: 'manual'; release: LatestRelease }
   | { kind: 'error'; message: string };
 
 function PathRow({ label, value }: { label: string; value: string | null }) {
@@ -85,18 +99,58 @@ export function AboutSettingsTab() {
   const checkUpdate = async (): Promise<void> => {
     setUpdate({ kind: 'checking' });
     try {
-      const release = await checkLatestRelease();
-      if (!release) {
-        setUpdate({ kind: 'none' });
+      const found = await findUpdate();
+      if (!found) {
+        setUpdate({ kind: 'up-to-date', version: version ?? 'bilinmiyor' });
         return;
       }
-      setUpdate(
-        isNewerVersion(version ?? '0.0.0', release.tag)
-          ? { kind: 'available', release }
-          : { kind: 'up-to-date', tag: release.tag },
-      );
+      setUpdate({ kind: 'available', update: found, info: updateInfo(found) });
     } catch (e) {
-      setUpdate({ kind: 'error', message: describeError(e, 'Sürüm kontrol edilemedi.') });
+      const message = describeError(e, 'bilinmeyen hata');
+      try {
+        const release = await checkLatestRelease();
+        if (!release) {
+          setUpdate({ kind: 'none' });
+          return;
+        }
+        if (!isNewerVersion(version ?? '0.0.0', release.tag)) {
+          setUpdate({ kind: 'up-to-date', version: version ?? 'bilinmiyor' });
+          return;
+        }
+        setUpdate({ kind: 'manual', release });
+      } catch {
+        setUpdate({ kind: 'error', message: `Sürüm kontrol edilemedi: ${message}` });
+      }
+    }
+  };
+
+  const download = async (target: Update, info: UpdateInfo): Promise<void> => {
+    setUpdate({
+      kind: 'downloading',
+      info,
+      progress: { downloaded: 0, total: null, percent: null },
+    });
+    try {
+      await installUpdate(target, (progress) =>
+        setUpdate({ kind: 'downloading', info, progress }),
+      );
+      setUpdate({ kind: 'installed', version: info.version });
+    } catch (e) {
+      setUpdate({
+        kind: 'error',
+        message: `Güncelleme indirilemedi: ${describeError(e, 'bilinmeyen hata')}`,
+      });
+    }
+  };
+
+  const restart = async (): Promise<void> => {
+    try {
+      await restartApp();
+    } catch (e) {
+      setUpdate({
+        kind: 'error',
+        message: `Yeniden başlatılamadı: ${describeError(e, 'bilinmeyen hata')}`,
+      });
     }
   };
 
@@ -105,7 +159,9 @@ export function AboutSettingsTab() {
       ? 'Denetleniyor…'
       : update.kind === 'error'
         ? 'Yeniden dene'
-        : 'Güncellemeyi denetle';
+        : update.kind === 'up-to-date'
+          ? 'Yeniden denetle'
+          : 'Güncellemeyi denetle';
 
   return (
     <div className="flex flex-col gap-4">
@@ -135,17 +191,32 @@ export function AboutSettingsTab() {
           <div className="min-w-0">
             <h3 className="text-sm font-medium">Güncelleme</h3>
             <p className="text-micro text-muted-foreground">
-              GitHub Releases'teki son sürümü denetler; indirme ve kurulum senin elinde.
+              İmzalı güncelleme paketini denetler, indirir ve kurar. Kurulum bitince
+              uygulama yeniden başlatılır.
             </p>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void checkUpdate()}
-            disabled={update.kind === 'checking' || version === null}
-          >
-            {updateButtonLabel}
-          </Button>
+          {update.kind === 'available' ? (
+            <Button size="sm" onClick={() => void download(update.update, update.info)}>
+              İndir ve kur
+            </Button>
+          ) : update.kind === 'downloading' ? (
+            <Button size="sm" disabled>
+              İndiriliyor…
+            </Button>
+          ) : update.kind === 'installed' ? (
+            <Button size="sm" onClick={() => void restart()}>
+              Yeniden başlat
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void checkUpdate()}
+              disabled={update.kind === 'checking' || version === null}
+            >
+              {updateButtonLabel}
+            </Button>
+          )}
         </div>
 
         {update.kind === 'checking' && (
@@ -153,8 +224,7 @@ export function AboutSettingsTab() {
         )}
         {update.kind === 'up-to-date' && (
           <p className="text-xs text-muted-foreground">
-            Güncel görünüyorsun (en son yayınlanan sürüm:{' '}
-            <span className="font-mono">{update.tag}</span>).
+            Güncel görünüyorsun (sürüm <span className="font-mono">{update.version}</span>).
           </p>
         )}
         {update.kind === 'none' && (
@@ -163,20 +233,18 @@ export function AboutSettingsTab() {
           </p>
         )}
         {update.kind === 'error' && (
-          <p className="text-xs text-destructive">Sürüm kontrol edilemedi: {update.message}</p>
+          <p className="text-xs text-destructive">{update.message}</p>
         )}
-        {update.kind === 'available' && (
+        {update.kind === 'manual' && (
           <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
-            <p className="text-sm font-medium">
-              Yeni sürüm var:{' '}
+            <p className="text-sm font-medium">Otomatik güncelleme paketi bulunamadı</p>
+            <p className="text-micro text-muted-foreground">
+              GitHub'da yayınlanan sürüm:{' '}
               <span className="font-mono" data-num>
                 {update.release.tag}
               </span>
-            </p>
-            <p className="text-micro text-muted-foreground">
-              Bu kurulum {version ?? 'bilinmiyor'}. Bağlantı, kurulum dosyalarının bulunduğu
-              GitHub sürüm sayfasını açar; indirme ve kurulum senin elinde, otomatik kurulum
-              yapılmaz.
+              . Bu sürüm için imzalı updater paketi yok; kurulumu GitHub'dan elle
+              yapabilirsin.
             </p>
             {update.release.notes.trim() && (
               <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md border border-border/60 bg-background/60 p-2 text-xs text-muted-foreground">
@@ -193,6 +261,54 @@ export function AboutSettingsTab() {
               </Button>
             </div>
           </div>
+        )}
+        {update.kind === 'available' && (
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
+            <p className="text-sm font-medium">
+              Yeni sürüm var:{' '}
+              <span className="font-mono" data-num>
+                {update.info.version}
+              </span>
+            </p>
+            <p className="text-micro text-muted-foreground">
+              Bu kurulum {update.info.currentVersion}. Paket Tauri güncelleme imzasıyla
+              doğrulanır; indirme ve kurulum uygulama içinde yapılır.
+            </p>
+            {update.info.notes && (
+              <div className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-md border border-border/60 bg-background/60 p-2 text-xs text-muted-foreground">
+                {update.info.notes}
+              </div>
+            )}
+          </div>
+        )}
+        {update.kind === 'downloading' && (
+          <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
+            <p className="text-sm font-medium">
+              Güncelleme indiriliyor:{' '}
+              <span className="font-mono" data-num>
+                {update.info.version}
+              </span>
+            </p>
+            <Progress value={update.progress.percent ?? 0} label="Güncelleme indiriliyor" />
+            <p className="text-micro text-muted-foreground" data-num>
+              {update.progress.total
+                ? `${formatBytes(update.progress.downloaded)} / ${formatBytes(update.progress.total)}`
+                : `${formatBytes(update.progress.downloaded)} indirildi`}
+            </p>
+            <p className="text-micro text-muted-foreground">
+              Kurulum başladığında uygulama kapanabilir; yeniden açtığında yeni sürüm hazır
+              olur.
+            </p>
+          </div>
+        )}
+        {update.kind === 'installed' && (
+          <p className="text-xs text-muted-foreground">
+            Güncelleme kuruldu.{' '}
+            <span className="font-mono" data-num>
+              {update.version}
+            </span>{' '}
+            sürümü yeniden başlatınca açılır.
+          </p>
         )}
       </div>
 
@@ -232,8 +348,9 @@ export function AboutSettingsTab() {
       </div>
 
       <p className="text-micro text-muted-foreground">
-        Kurulum paketi kod imzalı değil; Windows SmartScreen "bilinmeyen yayıncı"
-        uyarısı gösterebilir. Uygulama imzalı otomatik güncelleme yapmaz.
+        Kurulum paketi Authenticode ile kod imzalı değil; Windows SmartScreen "bilinmeyen
+        yayıncı" uyarısı gösterebilir. Güncelleme paketleri Tauri güncelleme imzasıyla
+        doğrulanır; bu, Authenticode kod imzası değildir.
       </p>
 
       <ConfirmDialog
