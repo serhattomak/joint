@@ -1760,8 +1760,10 @@ export async function countDownloadedStatuses(): Promise<{ active: number; queue
 export async function listDownloadedItems(): Promise<Item[]> {
   const db = await getDb();
   const rows = await db.select<ItemRow[]>(
+    // Hatalı işler de listede kalır: İndirme Yöneticisi'nin Hata şeridi onları
+    // yeniden denemek için gösterir (yanlışlıkla düşen satır = kaybolan iş).
     `SELECT * FROM items
-     WHERE deleted_at IS NULL AND (download_status = 'done' OR local_path IS NOT NULL OR download_status IN ('active', 'queued'))
+     WHERE deleted_at IS NULL AND (download_status IN ('done', 'active', 'queued', 'error') OR local_path IS NOT NULL)
      ORDER BY updated_at DESC`,
   );
   return rows.map(toItem);
