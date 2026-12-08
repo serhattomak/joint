@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: jointvault
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: jointvault/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: jointvault/src-tauri
+
+      - name: Bağımlılıkları kur
+        run: npm ci
+
+      - name: Sürüm etiketi eşleşmesini doğrula
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref_name }}" -ne "v$version") {
+            throw "Etiket (${{ github.ref_name }}) package.json sürümüyle (v$version) eşleşmiyor."
+          }
+          Write-Output "Sürüm: $version"
+
+      - name: Eklenti ve sürüm kapısı
+        run: npm run verify:extension
+
+      - name: Frontend kapısı
+        run: npm run check
+
+      - name: Rust testleri
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: İmzalı Windows paketi ve release
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: jointvault
+          tagName: v__VERSION__
+          releaseName: 'JointVault v__VERSION__'
+          releaseBody: |
+            Windows kurulum dosyaları (NSIS/MSI) ve imzalı güncelleme paketleri ektedir.
+            Güncelleme, Ayarlar > Hakkında > Güncellemeyi denetle üzerinden yapılır.
+            Kurulum paketi Authenticode kod imzalı değildir; SmartScreen uyarabilir.
+          releaseDraft: false
+          prerelease: false
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
+
+      - name: Eklenti ZIP'i üret
+        run: npm run package:extension
+
+      - name: Eklenti ZIP'ini sürüme ekle
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $zip = "dev/out/jointvault-collector-$version.zip"
+          if (-not (Test-Path $zip)) { throw "Eklenti ZIP'i yok: $zip" }
+          gh release upload "v$version" $zip --clobber
