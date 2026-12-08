@@ -298,6 +298,8 @@ function Harness() {
                     options={options}
                     outputPreview={outputPreview}
                     outputDir={outputDir}
+                    estimatedBytes={12 * 1024 * 1024}
+                    estimatedUnknownCount={0}
                     running={running}
                     overallPercent={62}
                     onTargetChange={setTarget}

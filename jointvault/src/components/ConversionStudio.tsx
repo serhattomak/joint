@@ -34,6 +34,7 @@ import {
   useConversionProgress,
 } from '@/lib/conversion-run';
 import { CONVERTER_JOB_KINDS } from '@/lib/media-jobs';
+import { estimateConversionBytes } from '@/lib/conversion-estimate';
 import type { ConversionJobRow } from '@/lib/db/types';
 import { isUsable, missingComponentText, parseMissingComponent, type ComponentStatus } from '@/lib/components';
 
@@ -189,6 +190,26 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
     allowedTargets.length > 0 && !allowedTargets.some((item) => item.id === target)
       ? allowedTargets[0].id
       : target;
+
+  const estimate = useMemo(() => {
+    let total = 0;
+    let known = 0;
+    let unknown = 0;
+    for (const source of selectedSources) {
+      const bytes = estimateConversionBytes({
+        family: source.family,
+        target: effectiveTarget,
+        sourceBytes: source.size,
+        options,
+      });
+      if (bytes === null) unknown += 1;
+      else {
+        total += bytes;
+        known += 1;
+      }
+    }
+    return { total: known > 0 ? total : null, unknown };
+  }, [selectedSources, effectiveTarget, options]);
 
   useConversionProgress((event) => {
     if (event.jobId !== currentJobRef.current) return;
@@ -694,6 +715,8 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
                 options={options}
                 outputPreview={outputPreview}
                 outputDir={outputDir}
+                estimatedBytes={estimate.total}
+                estimatedUnknownCount={estimate.unknown}
                 running={running}
                 overallPercent={overallPercent}
                 onTargetChange={setTarget}

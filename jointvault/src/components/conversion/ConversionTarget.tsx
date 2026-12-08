@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { ChoiceTile } from '@/components/conversion/ChoiceTile';
 import { ConversionPresets } from '@/components/conversion/ConversionPresets';
 import { ConversionRunBar } from '@/components/conversion/ConversionRunBar';
+import { formatBytes } from '@/lib/downloads';
 import {
   FAMILY_LABEL,
   isAudioTarget,
@@ -109,6 +110,9 @@ interface ConversionTargetProps {
   options: ConversionOptions;
   outputPreview: string;
   outputDir: string | null;
+  /** Bilinen kaynaklardan kaba tahmin; null = hiçbiri bilinmiyor. */
+  estimatedBytes: number | null;
+  estimatedUnknownCount: number;
   running: boolean;
   overallPercent: number;
   onTargetChange: (target: string) => void;
@@ -127,6 +131,8 @@ export function ConversionTarget({
   options,
   outputPreview,
   outputDir,
+  estimatedBytes,
+  estimatedUnknownCount,
   running,
   overallPercent,
   onTargetChange,
@@ -718,6 +724,29 @@ export function ConversionTarget({
           <p className="truncate font-mono text-2xs text-muted-foreground" title={outputPreview}>
             {outputPreview || 'Bir kaynak seç'}
           </p>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            {estimatedBytes !== null ? (
+              <p className="text-micro">
+                Tahmini çıktı{' '}
+                <span data-num className="font-mono font-medium">
+                  ~{formatBytes(estimatedBytes)}
+                </span>
+                {estimatedUnknownCount > 0 && (
+                  <span className="text-2xs text-muted-foreground">
+                    {' '}
+                    · {estimatedUnknownCount} kaynakta boyut bilinmiyor
+                  </span>
+                )}
+              </p>
+            ) : (
+              <p className="text-micro text-muted-foreground">
+                Tahmini çıktı: kaynak boyutu bilinmiyor
+              </p>
+            )}
+            <p className="text-2xs text-muted-foreground">
+              Tahmin; gerçek boyut içeriğe ve biçime göre değişir.
+            </p>
+          </div>
         </div>
       </div>
 
