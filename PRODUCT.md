@@ -59,6 +59,17 @@ Rakip bir ürünün dürüstçe kopyalayamayacağı mekanizma: **kaydetme, indir
   ürettiği/çıkardığı SRT varsa Türkçe altyazı izi sunar; kayıt bazlı konumu
   (`jv-playback:<id>`) 5 sn'de bir ve kapanışta yazar, son %5'te baştan başlar; `?` mevcut
   klavye kısayollarını gösterir. "Varsayılana dön" bu `jv-*` tercihlerini de sıfırlar.
+- **Koleksiyonlar ve keşif:** koleksiyon kapak (koleksiyondaki bir kaydın görseli veya http(s)
+  URL), açıklama ve elle sıra taşır; yeni koleksiyon üstte başlar, sıra yukarı/aşağı taşınır.
+  Akıllı koleksiyon, arşivdeki yürürlükteki filtre + sıralamayı sürümlü JSON olarak kaydeder;
+  kenar çubuğunda listelenir, tıklanınca filtreyi uygular, Koleksiyonlar › Akıllı'dan yeniden
+  adlandırılır/silinir. Bozuk filtre kaydı uygulamayı düşürmez; yalnız uygulanamaz.
+- **İstatistikler:** özet sayıların yanında indirme klasörünün depolama kullanımı, son 8 haftanın
+  eklenen/indirilen zaman serisi ve indirme sağlığı (tamam/hata/duraklatılan oranları) gösterilir;
+  grafikler lazy yüklenir, yeni paket yoktur.
+- **İlk kurulum:** mevcut dört adıma tarayıcı eklentisi rehberi ve ilk kayıt adımı eklenir;
+  sihirbaz `jv-onboarding-step` ile kaldığı adımdan devam eder, X/arka plan adımı korur,
+  yalnız Atla/Bitir tamamlar.
 - **Telefon erişimi:** aynı ağdaki telefon, PC'deki Ayarlar → Telefon erişimi
   ekranındaki QR/kod ile eşleşir; kütüphaneyi gezer, video/sesi akıtır, "Telefona
   indir" ile dosyayı doğrudan (attachment + Range; belleğe almadan) indirir,

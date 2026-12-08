@@ -407,6 +407,50 @@ Seçim tek bir **`Filtrele`** düğmesinden yapılır; ama **yürürlükteki kur
 **The Kural-Görünür-Kalır Kuralı.** Bir filtre ya da ayar yürürlükteyse, onu açan panel kapalıyken
 de görünür olmalıdır (çip, damga, etiket). Durum asla yalnızca panel içinde kalmaz.
 
+## Koleksiyonlar ve akıllı koleksiyon (bağlayıcı)
+
+- **Akıllı koleksiyon kaydı:** Filtre şeridindeki `Akıllı koleksiyon` düğmesi yürürlükteki filtreyi
+  (platform, koleksiyon, kategori, etiket, favori, yerel) ve sıralamayı adlandırıp kaydeder. Arama
+  **kaydedilmez** — arama geçici bir eylemdir. Kayıt sürümlü JSON'dur (v1); alanlar çözülürken
+  doğrulanır.
+- **Görünürlük:** Kayıtlı akıllı koleksiyonlar kenar çubuğunda **ARŞİV** grubunda, Koleksiyonlar'ın
+  altında `ListFilter` ikonuyla listelenir. Tıklanınca filtre **gerçekten** uygulanır: çipler,
+  kapsam sekmesi ve sıralama görünür değişir; hiçbir kural yalnız state'te saklı kalmaz.
+- **Yönetim:** Koleksiyonlar › **Akıllı** sekmesi uygula/yeniden adlandır/sil sunar. Bozuk kayıt
+  `Filtre okunamadı` damgasıyla çizilir, **Uygula pasiftir**, silinebilir; uygulama düşmez.
+- **Koleksiyon künyesi:** Her koleksiyon kapak, açıklama ve elle sıra taşır. Kapak, koleksiyondaki
+  bir kaydın görselinden veya http(s) URL'den seçilir; kayıt çöpe giderse kapak düşer, URL kalır.
+  Kapak varsa kartta büyük görsel, yoksa mevcut mini önizleme şeridi çizilir; açıklama iki satırla
+  sınırlanır.
+- **Sıra:** Sürükle-bırak yoktur; karttaki yukarı/aşağı düğmeleri `position` değerlerini 0..n-1
+  olarak normalize eder. Yeni koleksiyon en üstte başlar; sıra filtresi/arama açıkken taşıma
+  kapalıdır.
+
+## İstatistikler (bağlayıcı)
+
+- **Bölümler:** arşiv özeti · depolama · indirme sağlığı · son 8 hafta · dağılımlar. Depolama
+  mevcut `scan_storage` taramasından gelir (toplam boyut + dosya sayısı); tarama hatası istatistik
+  sayılarını düşürmez, kendi satırında `Yeniden dene` sunar.
+- **Haftalık trend:** Pazartesi başlangıçlı 8 kova; `Eklenen` systemBlue, `İndirilen` yalnız
+  "arşive girdi" yeşili. Gün kovaları SQL'den, haftalama saf TS'ten gelir; silinmiş kayıt hiçbir
+  seriye girmez.
+- **İndirme sağlığı:** `Tamamlandı · Hata · Duraklatıldı` satırları damga + sayı + yüzde taşır;
+  süren işler orana dahildir ve bu tek satırda söylenir. Veri yoksa bölüm "Veri yok." der.
+- Grafikler lazy yüklenir (recharts yalnız bu yüzeyde); bu ekran için yeni paket eklenmez.
+
+## İlk kurulum (bağlayıcı)
+
+- **Altı adım:** mevcut dört adım (medya motoru · konuşma · yapay zekâ · indirme klasörü) korunur;
+  sona **Tarayıcı eklentisi** ve **İlk kayıt** eklenir. Tema/telefon/yedek adımı yoktur.
+- **Kaldığı yerden devam:** Adım `jv-onboarding-step` anahtarında tutulur; her ilerleyişte yazılır.
+  X veya arka plana tıklamak adımı **korur**; yalnız `Atla`/`Bitir` tamamlar ve anahtarı temizler.
+  Bozuk/taşan değer 0 ile son adım arasına kırpılır.
+- **Eklenti adımı:** üç satırlık kurulum rehberi + `Kurdum` / `Atla`. Eklenti zorunlu değildir;
+  bağlantı yapıştırma yolu her zaman açık kalır.
+- **İlk kayıt:** URL alanı mevcut kaydetme hattını çağırır (`createItem` → önizleme → kazıma).
+  Kayıt hemen oluşur, zenginleştirme arkadan gelir; hata tek satır `describeError` metnidir.
+  Kaydedince arşiv tazelenir; `Bitir` ile sihirbaz kapanır.
+
 ## Kategori ve etiket
 
 Kavramlar karışmaz; ikisi de kaydı tamamlar ama işleri farklıdır.
