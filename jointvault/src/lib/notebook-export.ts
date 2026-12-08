@@ -89,7 +89,10 @@ export function renderNotebookMarkdown(input: NotebookExportInput): string {
     lines.push(`- Platform: ${item.platform}`);
     lines.push(`- Tarih: ${trDate(item.createdAt)}`);
     if (item.tags.length > 0) lines.push(`- Etiketler: ${item.tags.join(', ')}`);
-    if (item.note?.trim()) lines.push(`- Not: ${item.note.trim().replace(/\n/g, '\n  ')}`);
+    if (item.note?.trim()) {
+      const note = item.note.trim().replace(/\r\n?/g, '\n').replace(/\n/g, '\n  ');
+      lines.push(`- Not: ${note}`);
+    }
     if (item.images.length > 0) lines.push(`- Görseller: ${item.images.join(', ')}`);
   }
 
@@ -201,7 +204,7 @@ const TR_ASCII: Record<string, string> = {
 /** Dosya adı: Türkçe karakterler ASCII'ye iner, boşluk/noktalama tek tire olur. */
 export function slugify(value: string): string {
   const lowered = value.toLocaleLowerCase('tr-TR');
-  const ascii = [...lowered].map((ch) => TR_ASCII[ch] ?? ch).join('');
+  const ascii = Array.from(lowered, (ch) => TR_ASCII[ch] ?? ch).join('');
   const slug = ascii
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')

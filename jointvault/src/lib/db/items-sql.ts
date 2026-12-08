@@ -97,7 +97,7 @@ export function buildNotebookFilter(
   if (categoryId === null) {
     conds.push('NOT EXISTS (SELECT 1 FROM item_categories c WHERE c.item_id = i.id)');
   } else {
-    const ids = categoryIds ?? [categoryId];
+    const ids = categoryIds && categoryIds.length > 0 ? categoryIds : [categoryId];
     conds.push(`ic.category_id IN (${inPlaceholders(ids.length, 1)})`);
     params.push(...ids);
   }

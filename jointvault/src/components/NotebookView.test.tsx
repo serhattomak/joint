@@ -164,6 +164,7 @@ const click = async (el: HTMLElement): Promise<void> => {
 
 const typeInto = async (el: HTMLInputElement | HTMLTextAreaElement, value: string): Promise<void> => {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  // oxlint-disable-next-line typescript/unbound-method — native setter, React'in değer izleyicisini atlar.
   const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
   await act(async () => {
     setter?.call(el, value);

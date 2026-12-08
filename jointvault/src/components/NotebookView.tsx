@@ -195,7 +195,7 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
   /** Dışa aktarma kapsamı: sayfa değil, seçili kategori düğümünün tüm alt ağacı. */
   const collectExport = async (): Promise<{ input: NotebookExportInput; total: number }> => {
     const [res, tags] = await Promise.all([
-      listNotebookItems(selected, EXPORT_LIMIT, 0, sort, appliedQuery),
+      listNotebookItems(selected, EXPORT_LIMIT, 0, sort, query.trim()),
       getAllTagsByItem(),
     ]);
     const title =
@@ -267,7 +267,18 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
       frame.setAttribute('aria-hidden', 'true');
       frame.style.display = 'none';
       frame.srcdoc = renderNotebookHtml(input);
+      let loaded = false;
+      const fallback = window.setTimeout(() => {
+        if (loaded) return;
+        frame.remove();
+        notice.push({
+          text: 'Yazdırma engellendi; HTML olarak dışa aktarıp tarayıcıda aç.',
+          tone: 'error',
+        });
+      }, 5000);
       frame.onload = () => {
+        loaded = true;
+        window.clearTimeout(fallback);
         try {
           frame.contentWindow?.focus();
           frame.contentWindow?.print();
