@@ -203,6 +203,19 @@ export const MIGRATIONS: Migration[] = [
     statements: ['ALTER TABLE items ADD COLUMN duration_ms INTEGER NULL'],
     ignore: /duplicate column name/i,
   },
+  {
+    version: 15,
+    description: 'telefon içerik tekilleştirme indeksi',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS phone_uploads (
+        content_hash TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL
+      )`,
+      `INSERT OR IGNORE INTO phone_uploads (content_hash, item_id)
+       SELECT substr(url, 17), id FROM items
+       WHERE url LIKE 'telefon://dosya/%' AND deleted_at IS NULL`,
+    ],
+  },
 ];
 
 /** Sürümü `current` olan bir arşivden sonra uygulanacak göçleri sırayla döndürür. */

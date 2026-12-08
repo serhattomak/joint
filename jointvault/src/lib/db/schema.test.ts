@@ -70,6 +70,7 @@ describe('initDb şema yolu', () => {
       'item_chunks',
       'item_tags',
       'items',
+      'phone_uploads',
       'tags',
     ]);
   });
@@ -119,7 +120,7 @@ describe('initDb şema yolu', () => {
     // Act
     const statementCount = splitSqlStatements(SCHEMA_SQL).length;
 
-    // Assert — indeks göç 13'te yaşar; şema yalnız kolon satırı kazandı (aynı parça).
-    expect(statementCount).toBe(26);
+    // Assert — indeks göç 13'te yaşar; şema phone_uploads tablosu kazandı.
+    expect(statementCount).toBe(27);
   });
 });

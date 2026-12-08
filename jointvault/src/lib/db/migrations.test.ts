@@ -308,7 +308,7 @@ describe('runMigrations — göç 13 (yumuşak silme)', () => {
     const result = await runMigrations(sqliteExecutor(db));
 
     // Assert: göç 13 ve sonrası uygulanmış; kolon ve indeks gelmiş; satır duruyor.
-    expect(result.applied).toEqual([13, 14]);
+    expect(result.applied).toEqual([13, 14, 15]);
     expect(itemColumns(db)).toContain('deleted_at');
     const indexes = db
       .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_items_deleted_at'")
@@ -382,6 +382,60 @@ describe('runMigrations — göç 14 (telefon süre önbelleği)', () => {
     expect(result.applied).toContain(14);
     expect(itemColumns(db)).toContain('duration_ms');
     expect(db.prepare('SELECT COUNT(*) AS n FROM items').get()).toEqual({ n: 1 });
+  });
+});
+
+describe('runMigrations — göç 15 (telefon içerik tekilleştirme)', () => {
+  /** Göç 15 ÖNCESİ: duration_ms var, phone_uploads yok. */
+  const dbAtVersion14 = (): DatabaseSync => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE items (
+      id TEXT PRIMARY KEY,
+      url TEXT NOT NULL,
+      title TEXT,
+      note TEXT,
+      platform TEXT NOT NULL DEFAULT 'other',
+      thumbnail TEXT,
+      search_text TEXT,
+      favorite INTEGER NOT NULL DEFAULT 0,
+      collection_id TEXT,
+      user_id TEXT,
+      local_path TEXT,
+      download_status TEXT NOT NULL DEFAULT 'none',
+      download_error TEXT,
+      converted_path TEXT,
+      source TEXT,
+      duration_ms INTEGER,
+      deleted_at TEXT,
+      created_at TEXT,
+      updated_at TEXT
+    )`);
+    db.exec('PRAGMA user_version = 14');
+    return db;
+  };
+
+  it('phone_uploads tablosunu kurar ve mevcut telefon kayıtlarını doldurur', async () => {
+    // Arrange
+    const db = dbAtVersion14();
+    db.exec(
+      "INSERT INTO items (id, url, platform, created_at, updated_at) VALUES ('i1','telefon://dosya/hash-a','other','2026-01-01','2026-01-01')",
+    );
+    db.exec(
+      "INSERT INTO items (id, url, platform, created_at, updated_at) VALUES ('i2','https://ornek','other','2026-01-01','2026-01-01')",
+    );
+
+    // Act
+    const result = await runMigrations(sqliteExecutor(db));
+
+    // Assert
+    expect(result.applied).toContain(15);
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='phone_uploads'")
+      .all();
+    expect(tables).toHaveLength(1);
+    const rows = db.prepare('SELECT content_hash, item_id FROM phone_uploads').all();
+    expect(rows).toEqual([{ content_hash: 'hash-a', item_id: 'i1' }]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM items').get()).toEqual({ n: 2 });
   });
 });
 

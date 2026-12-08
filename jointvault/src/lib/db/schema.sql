@@ -67,6 +67,13 @@ CREATE TABLE IF NOT EXISTS item_categories (
   PRIMARY KEY (item_id, category_id)
 );
 
+-- Telefon içerik tekilleştirme: aynı sha256 iki kez yüklenince tek items satırı.
+-- Göç 15 mevcut arşivleri bu tabloyla doldurur; yarış `BEGIN IMMEDIATE` ile kapanır.
+CREATE TABLE IF NOT EXISTS phone_uploads (
+  content_hash TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL
+);
+
 -- Indeksler. Olculdu: dev/bench-items-query.mjs
 -- Sema her acilista bastan calistigi icin IF NOT EXISTS hem yeni hem mevcut
 -- veritabanina uygulanir, ayri goc gerekmez.

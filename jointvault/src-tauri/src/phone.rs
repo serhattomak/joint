@@ -1577,7 +1577,9 @@ async fn collection_exists(pool: &sqlx::SqlitePool, id: &str) -> Result<bool, St
 }
 
 /// `archive_item` uygulamadan bağımsızdır: birim testi göç/DB beklemeden
-/// tekilleştirmeyi doğrudan ölçer.
+/// tekilleştirmeyi doğrudan ölçer. Aynı içerik eşzamanlı yüklenirse
+/// `BEGIN IMMEDIATE` yazma kilidi çağrıları sıraya sokar; `phone_uploads`
+/// birincil anahtarı ikinci çağrıya mevcut kaydı verir.
 pub(crate) async fn archive_item(
     pool: &sqlx::SqlitePool,
     hash: &str,
@@ -1588,18 +1590,81 @@ pub(crate) async fn archive_item(
     duration_ms: Option<u64>,
 ) -> Result<String, String> {
     let url = format!("telefon://dosya/{hash}");
+    let mut conn = pool
+        .acquire()
+        .await
+        .map_err(|e| format!("Arşiv bağlantısı alınamadı: {e}"))?;
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| format!("Arşiv işlemi başlatılamadı: {e}"))?;
+    let result = archive_item_locked(
+        &mut conn,
+        &url,
+        hash,
+        title,
+        path,
+        collection_id,
+        source,
+        duration_ms,
+    )
+    .await;
+    match result {
+        Ok(id) => {
+            sqlx::query("COMMIT")
+                .execute(&mut *conn)
+                .await
+                .map_err(|e| format!("Arşiv işlemi tamamlanamadı: {e}"))?;
+            Ok(id)
+        }
+        Err(e) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+            Err(e)
+        }
+    }
+}
+
+async fn archive_item_locked(
+    conn: &mut sqlx::SqliteConnection,
+    url: &str,
+    hash: &str,
+    title: &str,
+    path: &str,
+    collection_id: Option<&str>,
+    source: &str,
+    duration_ms: Option<u64>,
+) -> Result<String, String> {
     /* Çöpe taşınmış (yumuşak silinmiş) satır tekilleştirmeye GİRMEZ: girerse
        yeni dosya diske yazılır ama kaydı açılmaz (yetim dosya) ve satır bayat
        local_path taşır (I-2). */
-    if let Some(row) = sqlx::query("SELECT id FROM items WHERE url = ? AND deleted_at IS NULL LIMIT 1")
-        .bind(&url)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| format!("Arşiv kaydı okunamadı: {e}"))?
+    if let Some(id) = sqlx::query_scalar::<_, String>(
+        "SELECT i.id FROM phone_uploads p JOIN items i ON i.id = p.item_id \
+         WHERE p.content_hash = ? AND i.deleted_at IS NULL LIMIT 1",
+    )
+    .bind(hash)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|e| format!("Arşiv kaydı okunamadı: {e}"))?
     {
-        return row
-            .try_get::<String, _>("id")
-            .map_err(|e| format!("Arşiv kaydı okunamadı: {e}"));
+        return Ok(id);
+    }
+    /* Göç 15 backfill'i kaçırmış eski arşiv: URL'den yakala ve indeksi onar. */
+    if let Some(id) = sqlx::query_scalar::<_, String>(
+        "SELECT id FROM items WHERE url = ? AND deleted_at IS NULL LIMIT 1",
+    )
+    .bind(url)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(|e| format!("Arşiv kaydı okunamadı: {e}"))?
+    {
+        let _ = sqlx::query(
+            "INSERT OR IGNORE INTO phone_uploads (content_hash, item_id) VALUES (?, ?)",
+        )
+        .bind(hash)
+        .bind(&id)
+        .execute(&mut *conn)
+        .await;
+        return Ok(id);
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
     let search = normalize_search_text(&[title, path]);
@@ -1609,16 +1674,25 @@ pub(crate) async fn archive_item(
          VALUES (?, ?, ?, 'other', ?, ?, ?, 'done', ?, ?)",
     )
     .bind(&id)
-    .bind(&url)
+    .bind(url)
     .bind(title)
     .bind(&search)
     .bind(collection_id)
     .bind(path)
     .bind(source)
     .bind(duration_ms.map(|ms| ms as i64))
-    .execute(pool)
+    .execute(&mut *conn)
     .await
     .map_err(|e| format!("Arşiv kaydı oluşturulamadı: {e}"))?;
+    sqlx::query(
+        "INSERT INTO phone_uploads (content_hash, item_id) VALUES (?, ?) \
+         ON CONFLICT(content_hash) DO UPDATE SET item_id = excluded.item_id",
+    )
+    .bind(hash)
+    .bind(&id)
+    .execute(&mut *conn)
+    .await
+    .map_err(|e| format!("Arşiv tekilleştirme kaydı yazılamadı: {e}"))?;
     Ok(id)
 }
 
@@ -3908,12 +3982,7 @@ mod tests {
 
     /// Birim testi göç beklemeden çalışır: items tablosu üretim şemasının
     /// relevant kolonlarını taşır (göç 13 sonrası `deleted_at` dahil).
-    async fn test_pool() -> sqlx::SqlitePool {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("bellek veritabanı açılmalı");
+    async fn create_test_schema(pool: &sqlx::SqlitePool) {
         sqlx::query(
             "CREATE TABLE items (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT, \
              platform TEXT NOT NULL DEFAULT 'other', search_text TEXT, collection_id TEXT, \
@@ -3921,21 +3990,57 @@ mod tests {
              favorite INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER, deleted_at TEXT, \
              created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')",
         )
-        .execute(&pool)
+        .execute(pool)
         .await
         .unwrap();
         sqlx::query("CREATE TABLE tags (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE)")
-            .execute(&pool)
+            .execute(pool)
             .await
             .unwrap();
         sqlx::query(
             "CREATE TABLE item_tags (item_id TEXT NOT NULL, tag_id TEXT NOT NULL, \
              PRIMARY KEY (item_id, tag_id))",
         )
-        .execute(&pool)
+        .execute(pool)
         .await
         .unwrap();
+        sqlx::query(
+            "CREATE TABLE phone_uploads (content_hash TEXT PRIMARY KEY, item_id TEXT NOT NULL)",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn test_pool() -> sqlx::SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("bellek veritabanı açılmalı");
+        create_test_schema(&pool).await;
         pool
+    }
+
+    /// Yarış testi iki bağlantı ister; `sqlite::memory:` bağlantı başına ayrı
+    /// veritabanı açar, bu yüzden paylaşılan geçici dosya kullanılır.
+    async fn test_pool_shared() -> (sqlx::SqlitePool, PathBuf) {
+        let path = std::env::temp_dir().join(format!(
+            "jv-phone-race-{}-{}.db",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        let opts = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .busy_timeout(Duration::from_secs(5));
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(opts)
+            .await
+            .expect("geçici veritabanı açılmalı");
+        create_test_schema(&pool).await;
+        (pool, path)
     }
 
     async fn seed_item(pool: &sqlx::SqlitePool, id: &str, url: &str) -> String {
@@ -4043,6 +4148,43 @@ mod tests {
         .await
         .unwrap();
         assert_ne!(first, other, "farklı içerik ayrı kayıt");
+    }
+
+    #[tokio::test]
+    async fn concurrent_same_content_upload_keeps_one_row() {
+        let (pool, path) = test_pool_shared().await;
+        let (a, b) = tokio::join!(
+            archive_item(
+                &pool,
+                "hash-race",
+                "a",
+                "C:\\Telefon\\a.mp4",
+                None,
+                "telefon:test",
+                None,
+            ),
+            archive_item(
+                &pool,
+                "hash-race",
+                "b",
+                "C:\\Telefon\\b.mp4",
+                None,
+                "telefon:test",
+                None,
+            ),
+        );
+        assert_eq!(
+            a.unwrap(),
+            b.unwrap(),
+            "iki eşzamanlı çağrı aynı kaydı döndürmeli"
+        );
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM items")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1, "aynı içerik tek satır bırakmalı");
+        pool.close().await;
+        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]
