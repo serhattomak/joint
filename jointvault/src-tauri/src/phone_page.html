@@ -1694,7 +1694,11 @@
     if (d.streamUrl) {
       const dl = document.createElement('a');
       dl.className = 'btn btn-primary';
-      dl.href = withToken(d.streamUrl);
+      if (d.downloadUrl) {
+        dl.href = withToken(d.downloadUrl);
+      } else {
+        dl.href = withToken(d.streamUrl);
+      }
       dl.download = file;
       dl.dataset.net = '1';
       dl.innerHTML = ICON.download;

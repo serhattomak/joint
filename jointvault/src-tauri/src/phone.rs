@@ -263,6 +263,14 @@ fn query_token(params: &HashMap<String, String>) -> Option<&str> {
         .filter(|t| !t.is_empty())
 }
 
+/// `?download=1` medya ucunu oynatıcı yerine indirme (attachment) moduna alır.
+fn is_download_request(params: &HashMap<String, String>) -> bool {
+    params
+        .get("download")
+        .map(|v| v.trim() == "1")
+        .unwrap_or(false)
+}
+
 // --------------------------------------------------------------- cihazlar
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -2128,8 +2136,9 @@ async fn serve_file(path: &Path, filename: &str, headers: &HeaderMap, inline: bo
         .header(
             header::CONTENT_DISPOSITION,
             format!(
-                "{}; filename*=UTF-8''{}",
+                "{}; filename=\"{}\"; filename*=UTF-8''{}",
                 if inline { "inline" } else { "attachment" },
+                ascii_filename(filename),
                 rfc5987(filename)
             ),
         )
@@ -2211,6 +2220,24 @@ fn rfc5987(name: &str) -> String {
         }
     }
     out
+}
+
+/// Eski tarayıcılar `filename*` bilmez; düz `filename="..."` için güvenli ASCII ad.
+fn ascii_filename(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | ' ') {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        "dosya".to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 // ------------------------------------------------------------- kütüphane
@@ -2602,6 +2629,7 @@ async fn db_library_detail(
         "categories": categories,
         "thumbUrl": local_path.as_ref().map(|_| format!("/phone/thumb/{id}")),
         "streamUrl": local_path.as_ref().map(|_| format!("/phone/media/{id}")),
+        "downloadUrl": local_path.as_ref().map(|_| format!("/phone/media/{id}?download=1")),
         "createdAt": row.try_get::<String,_>("created_at").map_err(|e| e.to_string())?,
         "updatedAt": row.try_get::<String,_>("updated_at").map_err(|e| e.to_string())?,
     })))
@@ -2749,7 +2777,7 @@ async fn media(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| id.clone());
-    serve_file(&path, &filename, &headers, true).await
+    serve_file(&path, &filename, &headers, !is_download_request(&params)).await
 }
 
 // ------------------------------------------------------------- SQLite
@@ -3714,6 +3742,51 @@ mod tests {
         let row = rows.iter().find(|r| r.id == id).expect("kayıt listede");
         assert_eq!(row.duration_ms, Some(12_500));
         assert!(row.favorite, "favori bayrağı listede okunmalı");
+    }
+
+    #[test]
+    fn download_flag_only_accepts_one() {
+        let mut params = HashMap::new();
+        assert!(!is_download_request(&params));
+        params.insert("download".to_string(), "0".to_string());
+        assert!(!is_download_request(&params));
+        params.insert("download".to_string(), "1".to_string());
+        assert!(is_download_request(&params), "download=1 attachment demeli");
+    }
+
+    #[tokio::test]
+    async fn serve_file_streams_attachment_with_range() {
+        let dir = std::env::temp_dir().join(format!("jv-range-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("klip.mp4");
+        std::fs::write(&path, vec![7u8; 1000]).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::RANGE, "bytes=100-199".parse().unwrap());
+
+        let resp = serve_file(&path, "klip.mp4", &headers, false).await;
+
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        let disposition = resp
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(
+            disposition.starts_with("attachment;"),
+            "indirme yanıtı attachment olmalı: {disposition}"
+        );
+        assert_eq!(resp.headers().get(header::ACCEPT_RANGES).unwrap(), "bytes");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_RANGE).unwrap(),
+            "bytes 100-199/1000"
+        );
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(body.len(), 100, "yalnız istenen aralık akmalı");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
