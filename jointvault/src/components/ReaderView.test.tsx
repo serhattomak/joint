@@ -2,10 +2,14 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import { NoticeProvider } from '@/components/ui/notice';
 import type { Item, ItemArticle } from '@/lib/db/types';
 import { ReaderView } from './ReaderView';
 
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(async () => 'C:\\cikti\\makale.md'),
+}));
 vi.mock('@/lib/scraper', () => ({
   parseArticleImages: () => [],
   parseArticleVideos: () => [],
@@ -55,6 +59,7 @@ const article: ItemArticle = {
 let container: HTMLDivElement;
 let root: Root;
 const addToNote = vi.fn(async () => undefined);
+const invokeMock = vi.mocked(invoke);
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 6; i += 1) {
@@ -77,10 +82,17 @@ beforeEach(async () => {
   document.body.appendChild(container);
   root = createRoot(container);
   addToNote.mockClear();
+  invokeMock.mockClear();
   await act(async () => {
     root.render(
       <NoticeProvider>
-        <ReaderView item={item} article={article} onScrape={async () => undefined} onAddToNote={addToNote} />
+        <ReaderView
+          item={item}
+          article={article}
+          tags={['tatlı']}
+          onScrape={async () => undefined}
+          onAddToNote={addToNote}
+        />
       </NoticeProvider>,
     );
   });
@@ -125,5 +137,28 @@ describe('ReaderView seçimden nota ekleme', () => {
     expect(addToNote).toHaveBeenCalledWith('Seçilecek gövde metni.');
     expect(container.textContent ?? '').toContain('Seçim nota eklendi.');
     expect(findButton('Nota ekle').disabled).toBe(true);
+  });
+});
+
+describe('ReaderView markdown dışa aktarma', () => {
+  it('export_backup komutuna başlık, kaynak, etiket ve gövdeyi yollar', async () => {
+    const button = findButton('Markdown');
+
+    await act(async () => {
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flush();
+
+    expect(invokeMock).toHaveBeenCalledWith('export_backup', {
+      content: expect.stringContaining('# Makale Başlığı'),
+      suggestedName: 'makale-basligi.md',
+      filterName: 'Markdown',
+      extensions: ['md'],
+    });
+    const payload = invokeMock.mock.calls[0][1] as { content: string };
+    expect(payload.content).toContain('- Kaynak: <https://ornek.com/yazi>');
+    expect(payload.content).toContain('- Etiketler: tatlı');
+    expect(payload.content).toContain('Seçilecek gövde metni.');
+    expect(container.textContent ?? '').toContain('Dışa aktarıldı: C:\\cikti\\makale.md');
   });
 });

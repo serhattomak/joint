@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import {
   BookOpen,
   Calendar,
@@ -8,6 +9,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  FileDown,
   Globe,
   ImageIcon,
   Loader2,
@@ -26,6 +28,8 @@ import type { Item, ItemArticle } from '@/lib/db/types';
 import { openExternal } from '@/lib/external';
 import { cacheArticleImages, parseArticleImages, parseArticleVideos } from '@/lib/scraper';
 import { describeError } from '@/lib/errors';
+import { renderArticleMarkdown } from '@/lib/article-export';
+import { slugify } from '@/lib/notebook-export';
 import {
   readReaderFontSize,
   READER_FONT_CLASS,
@@ -37,6 +41,7 @@ interface ReaderViewProps {
   item: Item;
   article: ItemArticle | null;
   loading?: boolean;
+  tags?: string[];
   onScrape: () => Promise<void>;
   onAddToNote: (selection: string) => Promise<void>;
 }
@@ -45,6 +50,7 @@ export function ReaderView({
   item,
   article,
   loading = false,
+  tags = [],
   onScrape,
   onAddToNote,
 }: ReaderViewProps) {
@@ -57,6 +63,7 @@ export function ReaderView({
   const [fontSize, setFontSize] = useState<ReaderFontSize>(() => readReaderFontSize());
   const [selectionText, setSelectionText] = useState('');
   const [quoteBusy, setQuoteBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const changeFontSize = (size: ReaderFontSize): void => {
     setFontSize(size);
@@ -91,6 +98,33 @@ export function ReaderView({
       notice.push({ text: `Nota eklenemedi: ${describeError(error)}`, tone: 'error' });
     } finally {
       setQuoteBusy(false);
+    }
+  };
+
+  const handleExportMarkdown = async (): Promise<void> => {
+    if (!article || exporting) return;
+    setExporting(true);
+    try {
+      const title = article.title || item.title || item.url;
+      const content = renderArticleMarkdown({
+        title,
+        url: item.url,
+        date: article.published_at || item.created_at,
+        tags,
+        content: article.content_markdown || article.content_text,
+      });
+      const path = await invoke<string | null>('export_backup', {
+        content,
+        suggestedName: `${slugify(title, 'makale')}.md`,
+        filterName: 'Markdown',
+        extensions: ['md'],
+      });
+      if (!path) return;
+      notice.push({ text: `Dışa aktarıldı: ${path}`, tone: 'ok' });
+    } catch (error) {
+      notice.push({ text: `Dışa aktarma başarısız: ${describeError(error)}`, tone: 'error' });
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -250,6 +284,17 @@ export function ReaderView({
             >
               {copied ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
               <span>{copied ? 'Kopyalandı' : 'Kopyala'}</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void handleExportMarkdown()}
+              disabled={exporting}
+              className="h-7 px-2 text-2xs gap-1"
+              title="Makaleyi Markdown olarak dışa aktar"
+            >
+              <FileDown className="size-3" />
+              <span>{exporting ? 'Aktarılıyor…' : 'Markdown'}</span>
             </Button>
             {!isModal && (
               <Button

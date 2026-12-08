@@ -601,6 +601,7 @@ export function ItemRecord({
                 item={item}
                 article={article}
                 loading={scrapeBusy}
+                tags={tags}
                 onScrape={handleScrape}
                 onAddToNote={handleAddNoteQuote}
               />

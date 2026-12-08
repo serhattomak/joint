@@ -189,5 +189,6 @@ describe('slugify', () => {
   it('boşluk ve noktalama yerine tek tire koyar', () => {
     expect(slugify('  a   b -- c  ')).toBe('a-b-c');
     expect(slugify('...')).toBe('defter');
+    expect(slugify('', 'makale')).toBe('makale');
   });
 });

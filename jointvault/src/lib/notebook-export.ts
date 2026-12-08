@@ -39,7 +39,7 @@ const trDate = (iso: string): string => {
 
 const itemTitle = (item: NotebookExportItem): string => item.title?.trim() || item.url;
 
-const escapeMarkdownText = (value: string): string =>
+export const escapeMarkdownText = (value: string): string =>
   value
     .replace(/\r\n?/g, ' ')
     .replace(/\n/g, ' ')
@@ -72,7 +72,7 @@ const escapeHtml = (value: string): string =>
  * Markdown bağlantı hedefi: boşluk ve açılı ayraç yüzde kodlanır; parantez
  * içeren URL `<...>` içine alınır ki hedef erken kapanmasın.
  */
-const markdownUrl = (url: string): string => {
+export const markdownUrl = (url: string): string => {
   const encoded = url
     .trim()
     .replace(/ /g, '%20')
@@ -247,7 +247,7 @@ const TR_ASCII: Record<string, string> = {
 };
 
 /** Dosya adı: Türkçe karakterler ASCII'ye iner, boşluk/noktalama tek tire olur. */
-export function slugify(value: string): string {
+export function slugify(value: string, fallback = 'defter'): string {
   const lowered = value.toLocaleLowerCase('tr-TR');
   const ascii = Array.from(lowered, (ch) => TR_ASCII[ch] ?? ch).join('');
   const slug = ascii
@@ -255,5 +255,5 @@ export function slugify(value: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return slug || 'defter';
+  return slug || fallback;
 }
