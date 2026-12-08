@@ -58,6 +58,16 @@ Rakip bir ürünün dürüstçe kopyalayamayacağı mekanizma: **kaydetme, indir
   ürettiği/çıkardığı SRT varsa Türkçe altyazı izi sunar; kayıt bazlı konumu
   (`jv-playback:<id>`) 5 sn'de bir ve kapanışta yazar, son %5'te baştan başlar; `?` mevcut
   klavye kısayollarını gösterir. "Varsayılana dön" bu `jv-*` tercihlerini de sıfırlar.
+- **Telefon erişimi:** aynı ağdaki telefon, PC'deki Ayarlar → Telefon erişimi
+  ekranındaki QR/kod ile eşleşir; kütüphaneyi gezer, video/sesi akıtır, "Telefona
+  indir" ile dosyayı doğrudan (attachment + Range; belleğe almadan) indirir,
+  favori ve etiket değiştirir, kaydı çöpe taşır. Silme P0-1 semantiğindedir:
+  kalıcı silme yoktur, dosya diskte kalır. Kütüphane video/ses süresini
+  gösterir (ffprobe bir kez ölçer, `items.duration_ms` önbelleği). Aynı içerik
+  eşzamanlı yüklenirse tek arşiv kaydı oluşur (`phone_uploads` + transaction).
+  Trafik düz HTTP'dir; HTTPS/PWA kararı bekliyor (spike önerisi: HTTP'de kal,
+  gerekirse Tailscale Serve). WebSocket yok; durum polling ile tazelenir.
+  Ayrıntı: `jointvault/docs/phone-access.md`.
 - Dil: arayüzün tamamı Türkçe; `tr-TR` tarih biçimi ve Türkçe onay/uyarı metinleri.
 
 ## Capabilities and Constraints

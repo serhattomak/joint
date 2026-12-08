@@ -367,6 +367,24 @@ Defter, kategori başına okunabilir bir sayfadır: solda kategori ağacı, sağ
 - **Seçimden nota ekle:** yalnız makale gövdesindeki seçim, mevcut notu silmeden Markdown alıntı (`> satır` + `Kaynak: [başlık](url)`) olarak eklenir; kayıt sonrası `Notice` söylenir, boş seçimde düğme pasiftir.
 - **Makaleyi Markdown dışa aktar:** başlık, kaynak URL, tarih, etiketler ve gövde taşınır; dosya adı `slugify` ile Türkçe→ASCII üretilir, yazım `export_backup` ile Rust tarafında yapılır.
 
+## Telefon erişimi (bağlayıcı)
+
+Telefon sayfası ayrı servis edilen gömülü tek HTML'dir (`jointvault/src-tauri/src/phone_page.html`);
+React kabuğu, Tailwind build'i veya ayrı asset hattı yoktur. Renkler `jointvault/src/index.css`
+`@theme` token'larının yerel CSS karşılığıdır; yeni bir görsel dil kurmaz.
+
+- **Üç sekme:** Gönder · Kütüphane · Transferler. 360px'ten itibaren mobil öncelikli; dokunma
+  hedefleri ≥44px; sistem teması; `prefers-reduced-motion` hareketi sadeleştirir.
+- **Kütüphane:** kapak ızgarası + başlık + tür/süre/boyut; favori `★` ile işaretlenir. Detay tam
+  ekran katmandır: oynatıcı/görsel, meta, **Telefona indir** (doğrudan `attachment` akışı; dosya
+  belleğe alınmaz, blob yok), favori, etiket çipleri + ekleme ve iki adımlı **Çöpe taşı**.
+- **Silme P0-1 semantiği:** kayıt çöpe taşınır (`deleted_at`), kalıcı silme yoktur; dosya diskte
+  kalır. Onay iki dokunuştur; `alert`/`confirm` kullanılmaz.
+- **Durum dili:** boş, hata ve çevrimdışı durumları tek satır Türkçedir; renk tek başına anlam
+  taşımaz (ikon + sözcük). Token yoksa sekmeler kilitlidir ve eşleşme formu görünür.
+- Yeni telefon kontrolü eklerken bu sözlüğü ve `jointvault/docs/phone-access.md` sözleşmesini
+  kullan; masaüstü `ui/*` bileşenlerini telefon sayfasına taşıma.
+
 ## Filtre paneli
 
 Seçim tek bir **`Filtrele`** düğmesinden yapılır; ama **yürürlükteki kurallar gizlenmez**.
@@ -777,6 +795,9 @@ Koordinatlar `jointvault/` köküne göredir.
   paneli): tokenları Shadow DOM içinde kendi `<style>`'ında tutar, yazı tiplerini eklentinin
   kendi dosyalarından yükler — yabancı sayfanın CSS'inden hiçbir şey miras almaz
   (`:host { all: initial }`). Ölçü ve sözlük popup'la aynıdır.
+- **Telefon:** `jointvault/src-tauri/src/phone_page.html` (gömülü tek sayfa; yerel token'lar, üç
+  sekme, detay düzenleme) · `jointvault/src-tauri/src/phone.rs` (axum uçları, eşleşme, kütüphane,
+  akış). Masaüstü `ui/*` bileşenleri buraya taşınmaz.
 
 ## Yeni ekran/özellik için kontrol listesi
 

@@ -247,13 +247,99 @@ Yükleme tamamlanınca `items` tablosuna kayıt düşer:
 
 ### Bilinen sınırlar (v2)
 
+> Aşağıdaki ilk üç madde **v3'te kapandı**: süre önbelleği, eşzamanlı
+> tekilleştirme ve LAN IP seçimi (bkz. "v3 sözleşmesi").
+
 - `duration` şimdilik `null`: süre ölçümü her liste isteğinde ffprobe çalıştırmayı
-  gerektirir; ölçüm önbelleği olmadan yapılmadı.
+  gerektirir; ölçüm önbelleği olmadan yapılmadı. **(v3'te kapandı.)**
 - Kütüphane yalnız **yerel dosyası olan** kayıtları listeler (indirilmemiş linkler
-  akışa uygun değildir).
+  akışa uygun değildir). (v3'te de geçerli.)
 - Aynı içerik eşzamanlı iki yüklemede tekilleştirme yarışı olabilir (tekil indeks yok).
+  **(v3'te kapandı.)**
 - İçerik özeti yükleme bitince dosya bir kez okunarak hesaplanır (büyük dosyada
-  fazladan bir disk okuması).
+  fazladan bir disk okuması). (v3'te de geçerli.)
+
+## v3 sözleşmesi (telefon istemcisi)
+
+v1/v2 sözleşmesi aynen geçerlidir; aşağıdakiler eklenmiştir.
+
+### "Telefona indir" — doğrudan akış
+
+- Kütüphane detayı `downloadUrl` döner: `/phone/media/<id>?download=1`.
+- Bu uç dosyayı **belleğe almadan** `ReaderStream` ile akıtır; başlıklar
+  `Content-Disposition: attachment; filename="..."; filename*=UTF-8''...` ve
+  `Accept-Ranges: bytes` taşır. `Range` isteği **206** ve `Content-Range` döner.
+- Telefon sayfası doğrudan bu adresi açar; `blob`/`createObjectURL` yoktur.
+  Transfer satırındaki `/phone/file/<id>` de aynı attachment + Range yolundadır.
+- Token `?token=` sorgusundan da kabul edilir (yalnız GET); başlık varsa kazanır.
+
+### Telefondan düzenleme
+
+| Uç | Gövde | Döner |
+|---|---|---|
+| `POST /phone/library/:id/favorite` | `{favorite?: boolean}` (yoksa toggle) | `{favorite}` |
+| `POST /phone/library/:id/tags` | `{name}` | `{tags:[{id,name}]}` |
+| `DELETE /phone/library/:id/tags/:tagId` | — | `{tags:[{id,name}]}` |
+| `DELETE /phone/library/:id` | — | `{deleted:true}` |
+
+- Favori ve etiket yazımları `deleted_at IS NULL` kaydı hedefler; silinmiş kayıt
+  404 döner. Etiket adı kırpılır, boşlukları tekile iner, en fazla 40 karakter;
+  aynı ad büyük/küçük harf farkıyla çoğalmaz.
+- Silme P0-1 semantiğidir: yalnız `items.deleted_at` yazılır; kalıcı silme yoktur,
+  dosya diskte kalır, ikinci silme hatasız. Kayıt kütüphane/detaydan düşer.
+- Detay JSON ek alanları: `favorite`, `tags`, `downloadUrl`, `duration`.
+  Kütüphane liste öğeleri `favorite` ve `duration` taşır.
+
+### Süre önbelleği
+
+- `items.duration_ms INTEGER NULL` (göç 14). Yükleme bitince video/ses için
+  ffprobe bir kez ölçer; sonuç DB'ye yazılır. Kütüphane isteği ffprobe çalıştırmaz.
+- Eski yerel kayıtlar için açılışta/açmada/ilk kütüphane isteğinde tek seferlik
+  arka plan taraması (`duration_ms IS NULL`, en fazla 200 kayıt) doldurur.
+- ffmpeg yoksa veya ölçüm başarısızsa `null` kalır; süre uydurulmaz.
+- Telefon sayfası süreyi `m:ss` / `h:mm:ss` biçiminde gösterir; yoksa satır çizilmez.
+
+### Eşzamanlı yüklemede tek kayıt
+
+- `phone_uploads(content_hash TEXT PRIMARY KEY, item_id TEXT NOT NULL)` (göç 15;
+  mevcut `telefon://dosya/<hash>` kayıtları backfill edilir).
+- `archive_item` `BEGIN IMMEDIATE` transaction'ında önce `phone_uploads` + `items`
+  join'ine bakar (`deleted_at IS NULL`); yoksa item'ı ve indeks satırını yazar.
+  İki eşzamanlı yükleme sıraya girer; ikisi de aynı `itemId`'yi döndürür.
+- Fiziksel dosya yine iki kez yazılır (ad çakışması kuralı korunur); `downloads`
+  satırı yükleme başına düşer. Tekilleşen şey `items` arşiv kaydıdır.
+- Çöpteki eski satır tekilleştirmeye girmez; yeniden yükleme yeni kayıt açar.
+
+### LAN arayüz seçimi ve elle geçersiz kılma
+
+- Arayüzler `if-addrs` ile numaralanır (mdns-sd'nin zaten kullandığı crate).
+  Seçim sırası: `lanIp` → özel varsayılan rota → en iyi özel aday
+  (192.168 > 10 > 172.16/12) → varsayılan rota → ilk aday.
+- `phone_access.json` içine `{"enabled": true, "lanIp": "192.168.1.50"}` yazılır.
+  Geçersiz/loopback/link-local değer yok sayılır; aç/kapat `lanIp`'yi silmez.
+- Erişim açıkken Host kapısı **tüm** yerel IPv4 arayüzlerini kabul eder; QR ve
+  mDNS seçilen IP'yi kullanır. Yabancı `Host` yine reddedilir (DNS-rebinding).
+- Ayar dosyası: `<app config>/phone_access.json` (Windows:
+  `%APPDATA%\com.joint.vault\`).
+
+### Şema (v3)
+
+- Göç **14**: `items.duration_ms INTEGER NULL`.
+- Göç **15**: `phone_uploads` tablosu + mevcut telefon URL'lerinden backfill.
+- Başka tablo/kolon değişikliği yok.
+
+### Bilinen sınırlar (v3)
+
+- HTTPS/TLS ve PWA/service worker yok; trafik düz HTTP, kimlik Bearer (LAN içi).
+  Karar ve spike için aşağıdaki "v3 kararları" bölümü.
+- WebSocket yok; telefon durumu 3 sn, transferler 2 sn yoklar.
+- Silme kaydı çöpe taşır; telefondan kalıcı silme/çöp boşaltma yoktur.
+- Etiket ekleme serbest metindir; telefon tarafında etiket önerisi/otomatik
+  tamamlama yoktur.
+- Süre yalnız ffmpeg varsa ölçülür; ffmpeg yoksa video/ses süresi boş kalır.
+- Arşiv geri yükleme/sıfırlama sonrası telefon sunucusunun veritabanı havuzu eski
+  dosyayı tutabilir; telefon transferleri tuhaf davranırsa uygulamayı yeniden
+  başlatın.
 
 ## v3 kararları (HTTPS/PWA ve WebSocket)
 
