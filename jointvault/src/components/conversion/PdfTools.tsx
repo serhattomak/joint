@@ -28,7 +28,7 @@ import { recordConversionJob } from '@/lib/db/client';
 import type { ConversionJobRow } from '@/lib/db/types';
 import { basenameOf } from '@/lib/convert-path';
 import { pdfToolOutputPath } from '@/lib/conversion';
-import { cancelConversion, inspectExistingPaths, runPdfTool, useConversionProgress } from '@/lib/conversion-run';
+import { cancelMediaJob, inspectExistingPaths, runPdfTool, useConversionProgress } from '@/lib/conversion-run';
 import { useOpenTarget } from '@/lib/open-target';
 
 type PdfTool = 'merge' | 'split' | 'rotate' | 'compress' | 'images_to_pdf';
@@ -305,7 +305,7 @@ export function PdfTools({ onDone, prefill }: PdfToolsProps) {
   };
 
   const cancel = (): void => {
-    if (jobRef.current) void cancelConversion(jobRef.current);
+    if (jobRef.current) void cancelMediaJob(jobRef.current);
   };
 
   return (

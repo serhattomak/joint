@@ -64,6 +64,7 @@ export async function getWhisperStatus(): Promise<WhisperStatus | null> {
 export interface WhisperProgressEvent {
   jobId: string;
   percent: number;
+  phase?: string;
 }
 
 // Paylaşılan indirme motorunun olayı ve gövdesi `components.ts`'te yaşar:
@@ -73,7 +74,16 @@ export interface WhisperProgressEvent {
 
 export interface JobResult {
   ok: boolean;
+  cancelled?: boolean;
   error?: string;
+}
+
+const CANCELLED_MARKER = 'IPTAL';
+
+function isCancelled(error: unknown): boolean {
+  if (typeof error === 'string') return error.trim() === CANCELLED_MARKER;
+  if (error instanceof Error) return error.message.trim() === CANCELLED_MARKER;
+  return false;
 }
 
 function toError(e: unknown, fallback: string): string {
@@ -128,7 +138,12 @@ export async function startTranscribe(
     }
     return { ok: true, data: parsed };
   } catch (e) {
-    return { ok: false, error: toError(e, 'Transkript üretilemedi.') };
+    const cancelled = isCancelled(e);
+    return {
+      ok: false,
+      cancelled,
+      error: cancelled ? undefined : toError(e, 'Transkript üretilemedi.'),
+    };
   }
 }
 
@@ -144,7 +159,12 @@ export async function embedSubtitle(
     });
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: toError(e, 'Altyazı gömülemedi.') };
+    const cancelled = isCancelled(e);
+    return {
+      ok: false,
+      cancelled,
+      error: cancelled ? undefined : toError(e, 'Altyazı gömülemedi.'),
+    };
   }
 }
 
@@ -165,7 +185,12 @@ export async function extractSubtitle(
     });
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: toError(e, 'Altyazı çıkarılamadı.') };
+    const cancelled = isCancelled(e);
+    return {
+      ok: false,
+      cancelled,
+      error: cancelled ? undefined : toError(e, 'Altyazı çıkarılamadı.'),
+    };
   }
 }
 

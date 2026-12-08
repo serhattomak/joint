@@ -10,7 +10,7 @@ import { listItems, recordConversionJob, updateItem } from '@/lib/db/client';
 import type { ConversionJobRow, Item } from '@/lib/db/types';
 import { startGif, useGifProgress, type GifFormat } from '@/lib/gif';
 import { basenameOf, gifOutputPath } from '@/lib/convert-path';
-import { inspectExistingPaths } from '@/lib/conversion-run';
+import { cancelMediaJob, inspectExistingPaths } from '@/lib/conversion-run';
 import { useComponentInstaller } from '@/components/ComponentInstaller';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
 import { describeError } from '@/lib/errors';
@@ -51,6 +51,7 @@ export function GifTool({ refreshKey, onDone, onClose, prefill }: GifToolProps) 
   const [from, setFrom] = useState(0);
   const [to, setTo] = useState(0);
   const [percent, setPercent] = useState(0);
+  const [phase, setPhase] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outputs, setOutputs] = useState<GifOutput[]>([]);
@@ -112,7 +113,10 @@ export function GifTool({ refreshKey, onDone, onClose, prefill }: GifToolProps) 
   }, [prefill, vaultLoaded, sources, notice]);
 
   useGifProgress((e) => {
-    if (e.jobId === jobIdRef.current) setPercent(Math.round(e.percent));
+    if (e.jobId === jobIdRef.current) {
+      setPercent(Math.round(e.percent));
+      if (e.phase) setPhase(e.phase);
+    }
   });
 
   const pickExternal = async (): Promise<void> => {
@@ -144,11 +148,35 @@ export function GifTool({ refreshKey, onDone, onClose, prefill }: GifToolProps) 
     setBusy(true);
     setError(null);
     setPercent(0);
+    setPhase('hazırlanıyor');
+    const jobId = crypto.randomUUID();
+    jobIdRef.current = jobId;
     const startedAt = Date.now();
-    const res = await startGif(selected.inputPath, output, { format, from, to, width, fps });
-    jobIdRef.current = res.jobId;
+    const res = await startGif(selected.inputPath, output, { format, from, to, width, fps }, jobId);
     const durationMs = Date.now() - startedAt;
     if (!res.ok) {
+      if (res.cancelled) {
+        setPercent(0);
+        setPhase('');
+        setBusy(false);
+        try {
+          await recordConversionJob({
+            id: res.jobId,
+            inputPath: selected.inputPath,
+            inputs: [selected.inputPath],
+            outputPaths: [],
+            target: format,
+            sourceKind: 'video',
+            status: 'cancelled',
+            kind: 'gif',
+            settings: { format, from, to, width, fps },
+            durationMs,
+          });
+        } catch {
+          notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
+        }
+        return;
+      }
       const missing = parseMissingComponent(res.error);
       if (missing) {
         // Eksik bileşen: kurulum akışını aç; kurulunca üretimi otomatik yeniden dene.
@@ -212,6 +240,10 @@ export function GifTool({ refreshKey, onDone, onClose, prefill }: GifToolProps) 
   };
 
   const output = selected ? gifOutputPath(selected.inputPath, format) : '';
+
+  const cancel = (): void => {
+    if (jobIdRef.current) void cancelMediaJob(jobIdRef.current);
+  };
 
   return (
     <PageSurface
@@ -340,8 +372,13 @@ export function GifTool({ refreshKey, onDone, onClose, prefill }: GifToolProps) 
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <Button onClick={() => void run()} disabled={busy || overLimit}>
-                  <Sparkles /> {busy ? `%${percent} üretiliyor…` : 'Üret'}
+                  <Sparkles /> {busy ? `${phase || 'üretiliyor'} · %${percent}` : 'Üret'}
                 </Button>
+                {busy && (
+                  <Button variant="outline" size="sm" onClick={cancel}>
+                    İptal
+                  </Button>
+                )}
                 {error && (
                   <Button variant="outline" size="sm" onClick={() => void run()} disabled={busy}>
                     <RotateCcw /> Tekrar dene

@@ -22,7 +22,7 @@ import {
 } from '@/lib/whisper';
 import { basenameOf, embedOutputPath, extractSrtPath, transcriptSrtPath } from '@/lib/convert-path';
 import { familyOfPath } from '@/lib/conversion';
-import { inspectExistingPaths } from '@/lib/conversion-run';
+import { cancelMediaJob, inspectExistingPaths } from '@/lib/conversion-run';
 import { toVaultSources } from '@/lib/vault-sources';
 import { useComponentInstaller } from '@/components/ComponentInstaller';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
@@ -64,6 +64,7 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
   const [model, setModel] = useState(() => getWhisperModel());
   const [status, setStatus] = useState<WhisperStatus | null>(null);
   const [percent, setPercent] = useState(0);
+  const [phase, setPhase] = useState('');
   const [busy, setBusy] = useState<BusyKind>('');
   const [error, setError] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<TranscriptData | null>(null);
@@ -130,8 +131,15 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
   }, [refreshKey]);
 
   useWhisperProgress((e) => {
-    if (e.jobId === jobIdRef.current) setPercent(Math.round(e.percent));
+    if (e.jobId === jobIdRef.current) {
+      setPercent(Math.round(e.percent));
+      if (e.phase) setPhase(e.phase);
+    }
   });
+
+  const cancel = (): void => {
+    if (jobIdRef.current) void cancelMediaJob(jobIdRef.current);
+  };
 
   useEffect(() => {
     if (!prefill || !vaultLoaded) return;
@@ -246,11 +254,26 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
     setError(null);
     setAiNotice(null);
     setPercent(0);
+    setPhase('ses hazırlanıyor');
     const transcribeJob = crypto.randomUUID();
     jobIdRef.current = transcribeJob;
     const startedAt = Date.now();
     const res = await startTranscribe(selected.inputPath, model, lang, transcribeJob);
     if (!res.ok || !res.data) {
+      if (res.cancelled) {
+        setPercent(0);
+        setPhase('');
+        setBusy('');
+        await recordJob(selected.inputPath, {
+          kind: 'transcribe',
+          target: 'srt',
+          outputs: [],
+          settings: { model, language: lang },
+          status: 'cancelled',
+          startedAt,
+        });
+        return;
+      }
       if (handleMissingComponent(res.error, () => void runTranscribe())) {
         setBusy('');
         return;
@@ -331,11 +354,26 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
     setBusy('embed');
     setError(null);
     setPercent(0);
+    setPhase('gömülüyor');
     const embedJob = crypto.randomUUID();
     jobIdRef.current = embedJob;
     const startedAt = Date.now();
     const res = await embedSubtitle(selected.inputPath, srtPath, output, embedJob);
     if (!res.ok) {
+      if (res.cancelled) {
+        setPercent(0);
+        setPhase('');
+        setBusy('');
+        await recordJob(selected.inputPath, {
+          kind: 'embed',
+          target: 'mp4',
+          outputs: [],
+          settings: { srt_path: srtPath },
+          status: 'cancelled',
+          startedAt,
+        });
+        return;
+      }
       if (handleMissingComponent(res.error, () => void runEmbed(srtPath))) {
         setBusy('');
         return;
@@ -385,11 +423,26 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
     setBusy('extract');
     setError(null);
     setPercent(0);
+    setPhase('çıkarılıyor');
     const extractJob = crypto.randomUUID();
     jobIdRef.current = extractJob;
     const startedAt = Date.now();
     const res = await extractSubtitle(selected.inputPath, output, extractJob, 0);
     if (!res.ok) {
+      if (res.cancelled) {
+        setPercent(0);
+        setPhase('');
+        setBusy('');
+        await recordJob(selected.inputPath, {
+          kind: 'extract',
+          target: 'srt',
+          outputs: [],
+          settings: { stream_index: 0 },
+          status: 'cancelled',
+          startedAt,
+        });
+        return;
+      }
       if (handleMissingComponent(res.error, () => void runExtract())) {
         setBusy('');
         return;
@@ -508,7 +561,10 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button onClick={() => void runTranscribe()} disabled={!!busy}>
-                    <Sparkles /> {busy === 'transcribe' ? `%${percent} yazıya dökülüyor…` : 'Transkript üret'}
+                    <Sparkles />{' '}
+                    {busy === 'transcribe'
+                      ? `${phase || 'yazıya dökülüyor'} · %${percent}`
+                      : 'Transkript üret'}
                   </Button>
                   {transcript && (
                     <Button
@@ -516,7 +572,15 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
                       onClick={() => void runEmbed(transcript.srt_path)}
                       disabled={!!busy}
                     >
-                      <Captions /> {busy === 'embed' ? `%${percent} gömülüyor…` : 'Altyazıyı videoya göm'}
+                      <Captions />{' '}
+                      {busy === 'embed'
+                        ? `${phase || 'gömülüyor'} · %${percent}`
+                        : 'Altyazıyı videoya göm'}
+                    </Button>
+                  )}
+                  {busy && (
+                    <Button variant="outline" size="sm" onClick={cancel}>
+                      İptal
                     </Button>
                   )}
                   {error && (
@@ -601,11 +665,22 @@ export function SubtitleTool({ refreshKey, onDone, onClose, prefill }: SubtitleT
                     onClick={() => void runEmbed(srtForEmbed ?? null)}
                     disabled={!!busy || !srtForEmbed}
                   >
-                    <Captions /> {busy === 'embed' ? `%${percent} gömülüyor…` : 'Videoya göm'}
+                    <Captions />{' '}
+                    {busy === 'embed'
+                      ? `${phase || 'gömülüyor'} · %${percent}`
+                      : 'Videoya göm'}
                   </Button>
                   <Button variant="outline" onClick={() => void runExtract()} disabled={!!busy}>
-                    <Sparkles /> {busy === 'extract' ? `%${percent} çıkarılıyor…` : 'Altyazıyı çıkar (ilk akış)'}
+                    <Sparkles />{' '}
+                    {busy === 'extract'
+                      ? `${phase || 'çıkarılıyor'} · %${percent}`
+                      : 'Altyazıyı çıkar (ilk akış)'}
                   </Button>
+                  {busy && (
+                    <Button variant="outline" size="sm" onClick={cancel}>
+                      İptal
+                    </Button>
+                  )}
                   {error && (
                     <Button
                       variant="outline"

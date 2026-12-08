@@ -9,7 +9,7 @@ import { listItems, recordConversionJob, updateItem } from '@/lib/db/client';
 import type { ConversionJobRow, Item } from '@/lib/db/types';
 import { startMerge, useMergeProgress } from '@/lib/merge';
 import { basenameOf, mergeOutputPath } from '@/lib/convert-path';
-import { inspectExistingPaths } from '@/lib/conversion-run';
+import { cancelMediaJob, inspectExistingPaths } from '@/lib/conversion-run';
 import { useComponentInstaller } from '@/components/ComponentInstaller';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
 import { describeError } from '@/lib/errors';
@@ -41,6 +41,7 @@ export function MergeTool({ refreshKey, onDone, onClose, prefill }: MergeToolPro
   const [vaultLoaded, setVaultLoaded] = useState(false);
   const [queue, setQueue] = useState<MergeSource[]>([]);
   const [percent, setPercent] = useState(0);
+  const [phase, setPhase] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [outputs, setOutputs] = useState<MergeOutput[]>([]);
@@ -95,7 +96,10 @@ export function MergeTool({ refreshKey, onDone, onClose, prefill }: MergeToolPro
   }, [prefill, vaultLoaded, vaultSources, notice]);
 
   useMergeProgress((e) => {
-    if (e.jobId === jobIdRef.current) setPercent(Math.round(e.percent));
+    if (e.jobId === jobIdRef.current) {
+      setPercent(Math.round(e.percent));
+      if (e.phase) setPhase(e.phase);
+    }
   });
 
   const inQueue = (p: string): boolean => queue.some((q) => q.inputPath === p);
@@ -142,14 +146,39 @@ export function MergeTool({ refreshKey, onDone, onClose, prefill }: MergeToolPro
     setBusy(true);
     setError(null);
     setPercent(0);
+    setPhase('hazırlanıyor');
+    const jobId = crypto.randomUUID();
+    jobIdRef.current = jobId;
     const startedAt = Date.now();
     const res = await startMerge(
       queue.map((q) => q.inputPath),
       output,
+      jobId,
     );
-    jobIdRef.current = res.jobId;
     const durationMs = Date.now() - startedAt;
     if (!res.ok) {
+      if (res.cancelled) {
+        setPercent(0);
+        setPhase('');
+        setBusy(false);
+        try {
+          await recordConversionJob({
+            id: res.jobId,
+            inputPath: queue[0].inputPath,
+            inputs: queue.map((q) => q.inputPath),
+            outputPaths: [],
+            target: 'mp4',
+            sourceKind: 'video',
+            status: 'cancelled',
+            kind: 'merge',
+            settings: {},
+            durationMs,
+          });
+        } catch {
+          notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
+        }
+        return;
+      }
       const missing = parseMissingComponent(res.error);
       if (missing) {
         // Eksik bileşen: kurulum akışını aç; kurulunca birleştirmeyi otomatik yeniden dene.
@@ -214,6 +243,10 @@ export function MergeTool({ refreshKey, onDone, onClose, prefill }: MergeToolPro
   };
 
   const output = queue.length > 0 ? mergeOutputPath(queue[0].inputPath) : '';
+
+  const cancel = (): void => {
+    if (jobIdRef.current) void cancelMediaJob(jobIdRef.current);
+  };
 
   return (
     <PageSurface
@@ -326,8 +359,13 @@ export function MergeTool({ refreshKey, onDone, onClose, prefill }: MergeToolPro
               </p>
               <div className="flex items-center gap-2">
                 <Button onClick={() => void run()} disabled={busy || queue.length < 2}>
-                  {busy ? `%${percent} birleştiriliyor…` : 'Birleştir'}
+                  {busy ? `${phase || 'birleştiriliyor'} · %${percent}` : 'Birleştir'}
                 </Button>
+                {busy && (
+                  <Button variant="outline" size="sm" onClick={cancel}>
+                    İptal
+                  </Button>
+                )}
                 {error && (
                   <Button variant="outline" size="sm" onClick={() => void run()} disabled={busy}>
                     <RotateCcw /> Tekrar dene

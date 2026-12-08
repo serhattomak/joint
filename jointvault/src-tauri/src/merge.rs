@@ -1,23 +1,27 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
+
+use crate::conversion::{ConversionState, JobCtx, CANCELLED};
 
 #[derive(Clone, serde::Serialize)]
 struct MergeProgress {
     #[serde(rename = "jobId")]
     job_id: String,
     percent: f64,
+    phase: String,
 }
 
-fn emit_merge_progress(app: &AppHandle, job_id: &str, percent: f64) {
+fn emit_merge_progress(app: &AppHandle, job_id: &str, percent: f64, phase: &str) {
     let _ = app.emit(
         "merge-progress",
         MergeProgress {
             job_id: job_id.to_string(),
             percent,
+            phase: phase.to_string(),
         },
     );
 }
@@ -27,14 +31,23 @@ fn escape_concat_path(p: &str) -> String {
     p.replace('\'', "'\\''")
 }
 
+/// Geçici concat listesi her çıkış yolunda silinir.
+struct TempList(PathBuf);
+
+impl Drop for TempList {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 async fn run_ffmpeg_concat(
-    app: &AppHandle,
+    ctx: &JobCtx<'_>,
     ffmpeg: &Path,
-    job_id: &str,
     list_path: &str,
     output: &str,
     total_ms: Option<u64>,
     reencode: bool,
+    phase: &str,
 ) -> Result<(), String> {
     // -y first: never block on an overwrite prompt.
     // Bozuk kaynaklarda decoder iptal etmesin (concat list -i'sinden önce gelir).
@@ -79,15 +92,20 @@ async fn run_ffmpeg_concat(
     // Yol kayıttan çözülmüş olarak gelir (indirilen → gömülü): `sidecar` yalnızca
     // exe yanına bakardı ve indirilen ffmpeg'i göremezdi. Doğrudan yol komutu
     // çalıştırıyoruz (`components::probe_version` ile aynı kanıtlanmış desen).
-    let (mut rx, _child) = app
+    let (mut rx, child) = ctx
+        .app
         .shell()
         .command(ffmpeg.to_string_lossy().to_string())
         .args(args)
         .spawn()
         .map_err(|e| e.to_string())?;
+    ctx.register_child(child);
 
     let mut last_err = String::new();
     while let Some(event) = rx.recv().await {
+        if ctx.is_cancelled() {
+            return Err(CANCELLED.to_string());
+        }
         match event {
             CommandEvent::Stdout(line) => {
                 let text = String::from_utf8_lossy(&line);
@@ -97,7 +115,7 @@ async fn run_ffmpeg_concat(
                             (total_ms, ms_str.trim().parse::<u64>())
                         {
                             let pct = (ms as f64 / total as f64 * 100.0).clamp(0.0, 100.0);
-                            emit_merge_progress(app, job_id, pct);
+                            emit_merge_progress(ctx.app, &ctx.job_id, pct, phase);
                         }
                     }
                 }
@@ -107,6 +125,9 @@ async fn run_ffmpeg_concat(
             }
             CommandEvent::Error(e) => crate::convert::push_capped(&mut last_err, &e),
             CommandEvent::Terminated(payload) => {
+                if ctx.is_cancelled() {
+                    return Err(CANCELLED.to_string());
+                }
                 if payload.code == Some(0) {
                     return Ok(());
                 }
@@ -128,7 +149,11 @@ async fn run_ffmpeg_concat(
 }
 
 #[tauri::command]
-pub async fn merge_media(app: AppHandle, payload: Value) -> Result<String, String> {
+pub async fn merge_media(
+    app: AppHandle,
+    state: State<'_, ConversionState>,
+    payload: Value,
+) -> Result<String, String> {
     // Kapı: işe başlamadan aracı çöz. Eksikse `BILESEN_EKSIK:ffmpeg` hemen döner;
     // böylece geçici concat listesi yazılmaz. Eski `sidecar` indirileni göremiyordu.
     let ffmpeg = crate::components::require_tool(&app, "ffmpeg")?;
@@ -159,47 +184,82 @@ pub async fn merge_media(app: AppHandle, payload: Value) -> Result<String, Strin
         .ok_or("missing required key job_id")?
         .to_string();
 
-    // Sequential discipline shared with downloads/converts: one ffmpeg at a time.
-    let _guard = crate::download::QUEUE.lock().await;
+    // İş kaydı kuyruk kilidinden ÖNCE: sırada beklerken gelen iptal de işaretlenir.
+    let ctx = JobCtx::begin(&app, state.inner(), &job_id)?;
 
-    let mut total_ms: u64 = 0;
-    for input in &inputs {
-        if let Some(ms) = crate::convert::probe_duration_ms(&app, input).await {
-            total_ms += ms;
+    let result = async {
+        // Sequential discipline shared with downloads/converts: one ffmpeg at a time.
+        let _guard = crate::download::QUEUE.lock().await;
+        if ctx.is_cancelled() {
+            return Err(CANCELLED.to_string());
         }
-    }
-    let total_opt = if total_ms > 0 { Some(total_ms) } else { None };
 
-    let list_path = std::env::temp_dir().join(format!("jv-merge-{job_id}.txt"));
-    let mut list_txt = String::new();
-    for input in &inputs {
-        list_txt.push_str(&format!("file '{}'\n", escape_concat_path(input)));
-    }
-    std::fs::write(&list_path, list_txt).map_err(|e| format!("Liste dosyası yazılamadı: {e}"))?;
-    let list_str = list_path.to_string_lossy().to_string();
-
-    emit_merge_progress(&app, &job_id, 0.0);
-    // Önce stream-copy dene (A11); olmazsa re-encode fallback.
-    match run_ffmpeg_concat(&app, &ffmpeg, &job_id, &list_str, &output, total_opt, false).await {
-        Ok(()) => {
-            let _ = std::fs::remove_file(&list_path);
-            emit_merge_progress(&app, &job_id, 100.0);
-            return Ok("done".to_string());
-        }
-        Err(copy_err) => {
-            match run_ffmpeg_concat(&app, &ffmpeg, &job_id, &list_str, &output, total_opt, true).await {
-                Ok(()) => {
-                    let _ = std::fs::remove_file(&list_path);
-                    emit_merge_progress(&app, &job_id, 100.0);
-                    Ok("done".to_string())
-                }
-                Err(e) => {
-                    let _ = std::fs::remove_file(&list_path);
-                    Err(format!(
-                        "Hızlı birleştirme başarısız ({copy_err}) — yeniden kodlama da başarısız: {e}"
-                    ))
-                }
+        let mut total_ms: u64 = 0;
+        for input in &inputs {
+            if ctx.is_cancelled() {
+                return Err(CANCELLED.to_string());
+            }
+            if let Some(ms) = crate::convert::probe_duration_ms(&ctx.app, input).await {
+                total_ms += ms;
             }
         }
+        let total_opt = if total_ms > 0 { Some(total_ms) } else { None };
+
+        let list_path = std::env::temp_dir().join(format!("jv-merge-{job_id}.txt"));
+        let mut list_txt = String::new();
+        for input in &inputs {
+            list_txt.push_str(&format!("file '{}'\n", escape_concat_path(input)));
+        }
+        std::fs::write(&list_path, list_txt).map_err(|e| format!("Liste dosyası yazılamadı: {e}"))?;
+        let _list = TempList(list_path.clone());
+        let list_str = list_path.to_string_lossy().to_string();
+
+        emit_merge_progress(&ctx.app, &job_id, 0.0, "birleştiriliyor");
+        // Önce stream-copy dene (A11); olmazsa re-encode fallback.
+        match run_ffmpeg_concat(
+            &ctx,
+            &ffmpeg,
+            &list_str,
+            &output,
+            total_opt,
+            false,
+            "birleştiriliyor",
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(copy_err) if copy_err == CANCELLED => return Err(copy_err),
+            Err(copy_err) => {
+                if ctx.is_cancelled() {
+                    return Err(CANCELLED.to_string());
+                }
+                emit_merge_progress(&ctx.app, &job_id, 0.0, "yeniden kodlanıyor");
+                run_ffmpeg_concat(
+                    &ctx,
+                    &ffmpeg,
+                    &list_str,
+                    &output,
+                    total_opt,
+                    true,
+                    "yeniden kodlanıyor",
+                )
+                .await
+                .map_err(|e| {
+                    format!(
+                        "Hızlı birleştirme başarısız ({copy_err}) — yeniden kodlama da başarısız: {e}"
+                    )
+                })?;
+            }
+        }
+        emit_merge_progress(&ctx.app, &job_id, 100.0, "tamamlandı");
+        Ok::<(), String>(())
     }
+    .await;
+
+    ctx.finish();
+    if result.is_err() {
+        // Yarım birleştirme dosyası kalmaz (karar: iptal/hata çıktısı temizlenir).
+        let _ = std::fs::remove_file(&output);
+    }
+    result.map(|()| "done".to_string())
 }

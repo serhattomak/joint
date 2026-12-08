@@ -128,9 +128,9 @@ export async function runPdfTool(input: {
   }
 }
 
-export async function cancelConversion(jobId: string): Promise<boolean> {
+export async function cancelMediaJob(jobId: string): Promise<boolean> {
   try {
-    return await invoke<boolean>('convert_cancel', { jobId });
+    return await invoke<boolean>('media_job_cancel', { jobId });
   } catch {
     return false;
   }

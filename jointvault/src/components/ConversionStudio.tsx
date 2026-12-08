@@ -26,7 +26,7 @@ import {
   type ConversionOptions,
 } from '@/lib/conversion';
 import {
-  cancelConversion,
+  cancelMediaJob,
   inspectConversionPaths,
   inspectExistingPaths,
   runConversion,
@@ -629,7 +629,7 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
 
   const cancelAll = useCallback((): void => {
     cancelAllRef.current = true;
-    if (currentJobRef.current) void cancelConversion(currentJobRef.current);
+    if (currentJobRef.current) void cancelMediaJob(currentJobRef.current);
   }, []);
 
   const outputPreview = selectedSources[0]

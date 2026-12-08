@@ -1,23 +1,27 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
+
+use crate::conversion::{ConversionState, JobCtx, CANCELLED};
 
 #[derive(Clone, serde::Serialize)]
 struct GifProgress {
     #[serde(rename = "jobId")]
     job_id: String,
     percent: f64,
+    phase: String,
 }
 
-fn emit_gif_progress(app: &AppHandle, job_id: &str, percent: f64) {
+fn emit_gif_progress(app: &AppHandle, job_id: &str, percent: f64, phase: &str) {
     let _ = app.emit(
         "gif-progress",
         GifProgress {
             job_id: job_id.to_string(),
             percent,
+            phase: phase.to_string(),
         },
     );
 }
@@ -68,27 +72,41 @@ fn get_num(payload: &Value, key: &str) -> Result<f64, String> {
     }
 }
 
+/// Geçici palet dosyası her çıkış yolunda silinir.
+struct TempFile(PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 async fn run_ffmpeg(
-    app: &AppHandle,
+    ctx: &JobCtx<'_>,
     ffmpeg: &Path,
-    job_id: &str,
     args: Vec<String>,
     total_ms: u64,
     base: f64,
     span: f64,
+    phase: &str,
 ) -> Result<(), String> {
     // Yol kayıttan çözülmüş olarak gelir (indirilen → gömülü): `sidecar` yalnızca
     // exe yanına bakardı ve indirilen ffmpeg'i göremezdi. Doğrudan yol komutu
     // çalıştırıyoruz; yetenek değişikliği gerekmez (`components::probe_version` da böyle yapar).
-    let (mut rx, _child) = app
+    let (mut rx, child) = ctx
+        .app
         .shell()
         .command(ffmpeg.to_string_lossy().to_string())
         .args(args)
         .spawn()
         .map_err(|e| e.to_string())?;
+    ctx.register_child(child);
 
     let mut last_err = String::new();
     while let Some(event) = rx.recv().await {
+        if ctx.is_cancelled() {
+            return Err(CANCELLED.to_string());
+        }
         match event {
             CommandEvent::Stdout(line) => {
                 let text = String::from_utf8_lossy(&line);
@@ -100,7 +118,12 @@ async fn run_ffmpeg(
                             } else {
                                 0.0
                             };
-                            emit_gif_progress(app, job_id, base + pct * span / 100.0);
+                            emit_gif_progress(
+                                ctx.app,
+                                &ctx.job_id,
+                                base + pct * span / 100.0,
+                                phase,
+                            );
                         }
                     }
                 }
@@ -110,6 +133,9 @@ async fn run_ffmpeg(
             }
             CommandEvent::Error(e) => crate::convert::push_capped(&mut last_err, &e),
             CommandEvent::Terminated(payload) => {
+                if ctx.is_cancelled() {
+                    return Err(CANCELLED.to_string());
+                }
                 if payload.code == Some(0) {
                     return Ok(());
                 }
@@ -128,7 +154,11 @@ async fn run_ffmpeg(
 }
 
 #[tauri::command]
-pub async fn make_gif(app: AppHandle, payload: Value) -> Result<String, String> {
+pub async fn make_gif(
+    app: AppHandle,
+    state: State<'_, ConversionState>,
+    payload: Value,
+) -> Result<String, String> {
     // Kapı: işe başlamadan aracı çöz. Eksikse `BILESEN_EKSIK:ffmpeg` hemen döner;
     // böylece palet/yarım çıktı üretilmez. Eski `sidecar` indirilen bileşeni göremiyordu.
     let ffmpeg = crate::components::require_tool(&app, "ffmpeg")?;
@@ -157,92 +187,131 @@ pub async fn make_gif(app: AppHandle, payload: Value) -> Result<String, String> 
     let width = (get_num(&payload, "width")? as i64).clamp(160, 640);
     let fps = (get_num(&payload, "fps")? as i64).clamp(5, 20);
 
-    // Sequential discipline shared with downloads/converts/merges/silence: one ffmpeg at a time.
-    let _guard = crate::download::QUEUE.lock().await;
+    let ctx = JobCtx::begin(&app, state.inner(), &job_id)?;
 
-    let total_ms = (seg_secs * 1000.0).round() as u64;
-    let from_s = from.to_string();
-    let to_s = to.to_string();
-    let vf_base = format!("fps={fps},scale={width}:-1");
-    emit_gif_progress(&app, &job_id, 0.0);
-
-    if is_gif {
-        // 2-pass paletli GIF: pass1 paleti üretir (0..50), pass2 uygular (50..100).
-        let palette_path = std::env::temp_dir().join(format!("jv-gif-{job_id}.png"));
-        let palette_str = palette_path.to_string_lossy().to_string();
-        let pass1 = vec![
-            "-y".to_string(),
-            "-err_detect".to_string(),
-            "ignore_err".to_string(),
-            "-ss".to_string(),
-            from_s.clone(),
-            "-to".to_string(),
-            to_s.clone(),
-            "-i".to_string(),
-            input.clone(),
-            "-vf".to_string(),
-            format!("{vf_base}:flags=lanczos,palettegen"),
-            palette_str.clone(),
-            "-progress".to_string(),
-            "pipe:1".to_string(),
-            "-nostats".to_string(),
-        ];
-        if let Err(e) = run_ffmpeg(&app, &ffmpeg, &job_id, pass1, total_ms, 0.0, 50.0).await {
-            let _ = std::fs::remove_file(&palette_path);
-            return Err(format!("GIF paleti üretilemedi: {e}"));
+    let result = async {
+        // Sequential discipline shared with downloads/converts/merges/silence: one ffmpeg at a time.
+        let _guard = crate::download::QUEUE.lock().await;
+        if ctx.is_cancelled() {
+            return Err(CANCELLED.to_string());
         }
-        emit_gif_progress(&app, &job_id, 50.0);
-        let pass2 = vec![
-            "-y".to_string(),
-            "-err_detect".to_string(),
-            "ignore_err".to_string(),
-            "-ss".to_string(),
-            from_s,
-            "-to".to_string(),
-            to_s,
-            "-i".to_string(),
-            input,
-            "-i".to_string(),
-            palette_str,
-            "-lavfi".to_string(),
-            format!("{vf_base}:flags=lanczos[x];[x][1:v]paletteuse"),
-            output,
-            "-progress".to_string(),
-            "pipe:1".to_string(),
-            "-nostats".to_string(),
-        ];
-        let res = run_ffmpeg(&app, &ffmpeg, &job_id, pass2, total_ms, 50.0, 50.0).await;
-        let _ = std::fs::remove_file(&palette_path);
-        res.map_err(|e| format!("GIF üretilemedi: {e}"))?;
-    } else {
-        let args = vec![
-            "-y".to_string(),
-            "-err_detect".to_string(),
-            "ignore_err".to_string(),
-            "-ss".to_string(),
-            from_s,
-            "-to".to_string(),
-            to_s,
-            "-i".to_string(),
-            input,
-            "-vf".to_string(),
-            vf_base,
-            "-c:v".to_string(),
-            "libvpx-vp9".to_string(),
-            "-b:v".to_string(),
-            "0".to_string(),
-            "-crf".to_string(),
-            "30".to_string(),
-            "-an".to_string(),
-            output,
-            "-progress".to_string(),
-            "pipe:1".to_string(),
-            "-nostats".to_string(),
-        ];
-        run_ffmpeg(&app, &ffmpeg, &job_id, args, total_ms, 0.0, 100.0)
+
+        let total_ms = (seg_secs * 1000.0).round() as u64;
+        let from_s = from.to_string();
+        let to_s = to.to_string();
+        let vf_base = format!("fps={fps},scale={width}:-1");
+        emit_gif_progress(&ctx.app, &job_id, 0.0, "hazırlanıyor");
+
+        if is_gif {
+            // 2-pass paletli GIF: pass1 paleti üretir (0..50), pass2 uygular (50..100).
+            let palette_path = std::env::temp_dir().join(format!("jv-gif-{job_id}.png"));
+            let palette_str = palette_path.to_string_lossy().to_string();
+            let _palette = TempFile(palette_path);
+            let pass1 = vec![
+                "-y".to_string(),
+                "-err_detect".to_string(),
+                "ignore_err".to_string(),
+                "-ss".to_string(),
+                from_s.clone(),
+                "-to".to_string(),
+                to_s.clone(),
+                "-i".to_string(),
+                input.clone(),
+                "-vf".to_string(),
+                format!("{vf_base}:flags=lanczos,palettegen"),
+                palette_str.clone(),
+                "-progress".to_string(),
+                "pipe:1".to_string(),
+                "-nostats".to_string(),
+            ];
+            if let Err(e) = run_ffmpeg(
+                &ctx,
+                &ffmpeg,
+                pass1,
+                total_ms,
+                0.0,
+                50.0,
+                "palet üretiliyor",
+            )
             .await
-            .map_err(|e| format!("WebM üretilemedi: {e}"))?;
+            {
+                if e == CANCELLED {
+                    return Err(e);
+                }
+                return Err(format!("GIF paleti üretilemedi: {e}"));
+            }
+            emit_gif_progress(&ctx.app, &job_id, 50.0, "kodlanıyor");
+            let pass2 = vec![
+                "-y".to_string(),
+                "-err_detect".to_string(),
+                "ignore_err".to_string(),
+                "-ss".to_string(),
+                from_s,
+                "-to".to_string(),
+                to_s,
+                "-i".to_string(),
+                input,
+                "-i".to_string(),
+                palette_str,
+                "-lavfi".to_string(),
+                format!("{vf_base}:flags=lanczos[x];[x][1:v]paletteuse"),
+                output.clone(),
+                "-progress".to_string(),
+                "pipe:1".to_string(),
+                "-nostats".to_string(),
+            ];
+            run_ffmpeg(&ctx, &ffmpeg, pass2, total_ms, 50.0, 50.0, "kodlanıyor")
+                .await
+                .map_err(|e| {
+                    if e == CANCELLED {
+                        e
+                    } else {
+                        format!("GIF üretilemedi: {e}")
+                    }
+                })?;
+        } else {
+            let args = vec![
+                "-y".to_string(),
+                "-err_detect".to_string(),
+                "ignore_err".to_string(),
+                "-ss".to_string(),
+                from_s,
+                "-to".to_string(),
+                to_s,
+                "-i".to_string(),
+                input,
+                "-vf".to_string(),
+                vf_base,
+                "-c:v".to_string(),
+                "libvpx-vp9".to_string(),
+                "-b:v".to_string(),
+                "0".to_string(),
+                "-crf".to_string(),
+                "30".to_string(),
+                "-an".to_string(),
+                output.clone(),
+                "-progress".to_string(),
+                "pipe:1".to_string(),
+                "-nostats".to_string(),
+            ];
+            run_ffmpeg(&ctx, &ffmpeg, args, total_ms, 0.0, 100.0, "kodlanıyor")
+                .await
+                .map_err(|e| {
+                    if e == CANCELLED {
+                        e
+                    } else {
+                        format!("WebM üretilemedi: {e}")
+                    }
+                })?;
+        }
+        emit_gif_progress(&ctx.app, &job_id, 100.0, "tamamlandı");
+        Ok::<(), String>(())
     }
-    emit_gif_progress(&app, &job_id, 100.0);
-    Ok("done".to_string())
+    .await;
+
+    ctx.finish();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&output);
+    }
+    result.map(|()| "done".to_string())
 }

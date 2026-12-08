@@ -107,7 +107,7 @@ pub fn run() {
       download::list_formats,
       convert::convert_media,
       conversion::convert_file,
-      conversion::convert_cancel,
+      conversion::media_job_cancel,
       conversion::conversion_pdf_tool,
       conversion::conversion_inspect,
       conversion::conversion_scan_dir,

@@ -77,7 +77,7 @@ pub(crate) async fn acquire_transcript(
     } else {
         let tmp = std::env::temp_dir().join(format!("jv-analyze-{job_id}-sub.srt"));
         let tmp_str = tmp.to_string_lossy().to_string();
-        match whisper::run_extract_subtitle(app, input_path, &tmp_str, 0, job_id).await {
+        match whisper::run_extract_subtitle(app, input_path, &tmp_str, 0, job_id, None).await {
             Ok(()) => Some(tmp),
             Err(_) => {
                 let _ = std::fs::remove_file(&tmp);
@@ -148,7 +148,7 @@ pub(crate) async fn acquire_transcript(
 
     // 4) Whisper ASR (son çare, ağır).
     if let Some(model) = whisper_model {
-        let out = whisper::run_transcribe(app, input_path, model, language, job_id).await?;
+        let out = whisper::run_transcribe(app, input_path, model, language, job_id, None).await?;
         return Ok((out, TranscriptSource::Whisper));
     }
 

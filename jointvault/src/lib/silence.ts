@@ -8,12 +8,22 @@ export type SilencePreset = 'strict' | 'normal' | 'loose';
 export interface SilenceProgressEvent {
   jobId: string;
   percent: number;
+  phase?: string;
 }
 
 export interface SilenceResult {
   jobId: string;
   ok: boolean;
+  cancelled: boolean;
   error?: string;
+}
+
+const CANCELLED_MARKER = 'IPTAL';
+
+function isCancelled(error: unknown): boolean {
+  if (typeof error === 'string') return error.trim() === CANCELLED_MARKER;
+  if (error instanceof Error) return error.message.trim() === CANCELLED_MARKER;
+  return false;
 }
 
 // Frontend owns jobId (crypto.randomUUID), Rust echoes it in progress events.
@@ -23,16 +33,27 @@ export async function startSilence(
   outputPath: string,
   preset: SilencePreset,
   preview: boolean,
+  jobId = crypto.randomUUID(),
 ): Promise<SilenceResult> {
-  const jobId = crypto.randomUUID();
   try {
     await invoke('trim_silence', {
       payload: { input_path: inputPath, output_path: outputPath, job_id: jobId, preset, preview },
     });
-    return { jobId, ok: true };
+    return { jobId, ok: true, cancelled: false };
   } catch (e) {
-    const message = typeof e === 'string' ? e : e instanceof Error ? e.message : 'Sessizlik kırpma başarısız.';
-    return { jobId, ok: false, error: message };
+    const cancelled = isCancelled(e);
+    return {
+      jobId,
+      ok: false,
+      cancelled,
+      error: cancelled
+        ? undefined
+        : typeof e === 'string'
+          ? e
+          : e instanceof Error
+            ? e.message
+            : 'Sessizlik kırpma başarısız.',
+    };
   }
 }
 

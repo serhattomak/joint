@@ -8,6 +8,7 @@ export type GifFormat = 'gif' | 'webm';
 export interface GifProgressEvent {
   jobId: string;
   percent: number;
+  phase?: string;
 }
 
 export interface GifOptions {
@@ -21,7 +22,16 @@ export interface GifOptions {
 export interface GifResult {
   jobId: string;
   ok: boolean;
+  cancelled: boolean;
   error?: string;
+}
+
+const CANCELLED_MARKER = 'IPTAL';
+
+function isCancelled(error: unknown): boolean {
+  if (typeof error === 'string') return error.trim() === CANCELLED_MARKER;
+  if (error instanceof Error) return error.message.trim() === CANCELLED_MARKER;
+  return false;
 }
 
 // Frontend owns jobId (crypto.randomUUID), Rust echoes it in progress events.
@@ -30,8 +40,8 @@ export async function startGif(
   inputPath: string,
   outputPath: string,
   opts: GifOptions,
+  jobId = crypto.randomUUID(),
 ): Promise<GifResult> {
-  const jobId = crypto.randomUUID();
   try {
     await invoke('make_gif', {
       payload: {
@@ -45,10 +55,21 @@ export async function startGif(
         fps: opts.fps,
       },
     });
-    return { jobId, ok: true };
+    return { jobId, ok: true, cancelled: false };
   } catch (e) {
-    const message = typeof e === 'string' ? e : e instanceof Error ? e.message : 'GIF/WebM üretimi başarısız.';
-    return { jobId, ok: false, error: message };
+    const cancelled = isCancelled(e);
+    return {
+      jobId,
+      ok: false,
+      cancelled,
+      error: cancelled
+        ? undefined
+        : typeof e === 'string'
+          ? e
+          : e instanceof Error
+            ? e.message
+            : 'GIF/WebM üretimi başarısız.',
+    };
   }
 }
 

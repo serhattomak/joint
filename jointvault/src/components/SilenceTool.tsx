@@ -9,7 +9,7 @@ import { listItems, recordConversionJob, updateItem } from '@/lib/db/client';
 import type { ConversionJobRow, Item } from '@/lib/db/types';
 import { startSilence, useSilenceProgress, type SilencePreset } from '@/lib/silence';
 import { basenameOf, silenceOutputPath } from '@/lib/convert-path';
-import { inspectExistingPaths } from '@/lib/conversion-run';
+import { cancelMediaJob, inspectExistingPaths } from '@/lib/conversion-run';
 import { useComponentInstaller } from '@/components/ComponentInstaller';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
 import { describeError } from '@/lib/errors';
@@ -49,6 +49,7 @@ export function SilenceTool({ refreshKey, onDone, onClose, prefill }: SilenceToo
   const [selected, setSelected] = useState<SilenceSource | null>(null);
   const [preset, setPreset] = useState<SilencePreset>('normal');
   const [percent, setPercent] = useState(0);
+  const [phase, setPhase] = useState('');
   const [busy, setBusy] = useState(false);
   const [ranPreview, setRanPreview] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -105,7 +106,10 @@ export function SilenceTool({ refreshKey, onDone, onClose, prefill }: SilenceToo
   }, [prefill, vaultLoaded, sources, notice]);
 
   useSilenceProgress((e) => {
-    if (e.jobId === jobIdRef.current) setPercent(Math.round(e.percent));
+    if (e.jobId === jobIdRef.current) {
+      setPercent(Math.round(e.percent));
+      if (e.phase) setPhase(e.phase);
+    }
   });
 
   const pickExternal = async (): Promise<void> => {
@@ -124,11 +128,35 @@ export function SilenceTool({ refreshKey, onDone, onClose, prefill }: SilenceToo
     setBusy(true);
     setError(null);
     setPercent(0);
+    setPhase('hazırlanıyor');
+    const jobId = crypto.randomUUID();
+    jobIdRef.current = jobId;
     const startedAt = Date.now();
-    const res = await startSilence(selected.inputPath, output, preset, preview);
-    jobIdRef.current = res.jobId;
+    const res = await startSilence(selected.inputPath, output, preset, preview, jobId);
     const durationMs = Date.now() - startedAt;
     if (!res.ok) {
+      if (res.cancelled) {
+        setPercent(0);
+        setPhase('');
+        setBusy(false);
+        try {
+          await recordConversionJob({
+            id: res.jobId,
+            inputPath: selected.inputPath,
+            inputs: [selected.inputPath],
+            outputPaths: [],
+            target: 'mp4',
+            sourceKind: 'video',
+            status: 'cancelled',
+            kind: 'silence',
+            settings: { preset, preview },
+            durationMs,
+          });
+        } catch {
+          notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
+        }
+        return;
+      }
       const missing = parseMissingComponent(res.error);
       if (missing) {
         // Eksik bileşen: kurulum akışını aç; kurulunca AYNI işi (önizleme/tam) otomatik dene.
@@ -193,6 +221,10 @@ export function SilenceTool({ refreshKey, onDone, onClose, prefill }: SilenceToo
   };
 
   const output = selected ? silenceOutputPath(selected.inputPath, preset, false) : '';
+
+  const cancel = (): void => {
+    if (jobIdRef.current) void cancelMediaJob(jobIdRef.current);
+  };
 
   return (
     <PageSurface
@@ -279,11 +311,16 @@ export function SilenceTool({ refreshKey, onDone, onClose, prefill }: SilenceToo
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="outline" onClick={() => void run(true)} disabled={busy}>
-                  <Play /> {busy ? `%${percent} çalışıyor…` : '30sn önizle'}
+                  <Play /> {busy ? `${phase || 'çalışıyor'} · %${percent}` : '30sn önizle'}
                 </Button>
                 <Button onClick={() => void run(false)} disabled={busy}>
-                  <Sparkles /> {busy ? `%${percent} temizleniyor…` : 'Temizle'}
+                  <Sparkles /> {busy ? `${phase || 'çalışıyor'} · %${percent}` : 'Temizle'}
                 </Button>
+                {busy && (
+                  <Button variant="outline" size="sm" onClick={cancel}>
+                    İptal
+                  </Button>
+                )}
                 {error && (
                   <Button variant="outline" size="sm" onClick={() => void run(false)} disabled={busy}>
                     <RotateCcw /> Tekrar dene

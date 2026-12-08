@@ -1,8 +1,10 @@
 use crate::component_download;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
+
+use crate::conversion::{ConversionState, JobCtx, CANCELLED};
 
 // NOT: whisper-transcode/embed/extract ilerlemesi hâlâ `whisper-progress` yayar.
 // İNDİRMELER artık bu olayı kullanmaz: hepsi paylaşılan motora bağlandı ve
@@ -12,14 +14,22 @@ struct WhisperProgress {
     #[serde(rename = "jobId")]
     job_id: String,
     percent: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phase: Option<String>,
 }
 
-fn emit_whisper_progress(app: &AppHandle, job_id: &str, percent: f64) {
+fn emit_whisper_progress_phase(
+    app: &AppHandle,
+    job_id: &str,
+    percent: f64,
+    phase: Option<&str>,
+) {
     let _ = app.emit(
         "whisper-progress",
         WhisperProgress {
             job_id: job_id.to_string(),
             percent,
+            phase: phase.map(str::to_string),
         },
     );
 }
@@ -207,27 +217,40 @@ pub async fn download_whisper_engine(app: AppHandle, payload: Value) -> Result<S
     }
 }
 
-// Kısa ffmpeg adımı: ilerleme yok, sadece çalıştır + stderr topla.
-async fn run_ffmpeg_simple(app: &AppHandle, args: Vec<String>) -> Result<(), String> {
+// Kısa ffmpeg adımı: ilerleme yok, iptal edilebilir; hata stderr'den toplanır.
+async fn run_ffmpeg_simple(
+    app: &AppHandle,
+    args: Vec<String>,
+    cancel: Option<&JobCtx<'_>>,
+) -> Result<(), String> {
     // ffmpeg sidecar yerine kayıttan çözülür (indirilenler → gömülü); böylece
     // bileşen yöneticisinin indirdiği kopya da görünür. Eksikse ham OS hatası yerine
     // BILESEN_EKSIK:ffmpeg sinyali döner (çağıran transcribe daha işe başlamadan kapıyı
     // zaten çalar; buradaki çağrı yardımcıyı tek başına da doğru kılar).
     let ffmpeg = crate::components::require_tool(app, "ffmpeg")?;
-    let (mut rx, _child) = app
+    let (mut rx, child) = app
         .shell()
         .command(ffmpeg.to_string_lossy().to_string())
         .args(args)
         .spawn()
         .map_err(|e| e.to_string())?;
+    if let Some(ctx) = cancel {
+        ctx.register_child(child);
+    }
     let mut last_err = String::new();
     while let Some(event) = rx.recv().await {
+        if cancel.is_some_and(|ctx| ctx.is_cancelled()) {
+            return Err(CANCELLED.to_string());
+        }
         match event {
             CommandEvent::Stderr(line) => {
                 crate::convert::push_capped(&mut last_err, &String::from_utf8_lossy(&line));
             }
             CommandEvent::Error(e) => crate::convert::push_capped(&mut last_err, &e),
             CommandEvent::Terminated(payload) => {
+                if cancel.is_some_and(|ctx| ctx.is_cancelled()) {
+                    return Err(CANCELLED.to_string());
+                }
                 if payload.code == Some(0) {
                     return Ok(());
                 }
@@ -256,6 +279,7 @@ pub(crate) async fn run_transcribe(
     model: &str,
     language: &str,
     job_id: &str,
+    cancel: Option<&JobCtx<'_>>,
 ) -> Result<TranscriptOut, String> {
     if !valid_model(model) {
         return Err(VALID_MODEL_MSG.to_string());
@@ -286,7 +310,7 @@ pub(crate) async fn run_transcribe(
         if use_cuda { "whisper-cuda" } else { "whisper" },
     )?;
     crate::components::require_tool(app, "ffmpeg")?;
-    emit_whisper_progress(app, job_id, 0.0);
+    emit_whisper_progress_phase(app, job_id, 0.0, Some("ses hazırlanıyor"));
 
     let tmp = std::env::temp_dir();
     let wav_path = tmp.join(format!("jv-whisper-{job_id}.wav"));
@@ -310,11 +334,14 @@ pub(crate) async fn run_transcribe(
         "pcm_s16le".to_string(),
         wav_path.to_string_lossy().to_string(),
     ];
-    if let Err(e) = run_ffmpeg_simple(app, wav_args).await {
+    if let Err(e) = run_ffmpeg_simple(app, wav_args, cancel).await {
         let _ = std::fs::remove_file(&wav_path);
+        if e == CANCELLED {
+            return Err(e);
+        }
         return Err(format!("Ses hazırlanırken hata: {e}"));
     }
-    emit_whisper_progress(app, job_id, 10.0);
+    emit_whisper_progress_phase(app, job_id, 10.0, Some("yazıya dökülüyor"));
 
     // (2) whisper.cpp CLI: `-of` uzantısız taban ad ister, çıktı <outbase>.srt olur.
     // CPU thread sayısı: 4 sabit değil, makinenin çekirdek sayısı (ölçümde 4→16
@@ -333,6 +360,7 @@ pub(crate) async fn run_transcribe(
         lang.to_string(),
         "-t".to_string(),
         threads,
+        "-pp".to_string(),
         "-osrt".to_string(),
         "-of".to_string(),
         out_base_str,
@@ -345,21 +373,51 @@ pub(crate) async fn run_transcribe(
     // Çözülen yol doğrudan çalıştırılır (sidecar yalnızca exe yanına bakar). Eksik
     // motor durumu yukarıdaki require_tool kapısında zaten BILESEN_EKSIK sinyaliyle
     // karşılanır; burada yinelenen Türkçe mesaj tutulmaz (tek kaynak: components).
-    let (mut rx, _child) = app
+    let (mut rx, child) = app
         .shell()
         .command(whisper.to_string_lossy().to_string())
         .args(wargs)
         .spawn()
         .map_err(|e| e.to_string())?;
+    if let Some(ctx) = cancel {
+        ctx.register_child(child);
+    }
     let mut last_err = String::new();
     let mut ok = false;
     while let Some(event) = rx.recv().await {
+        if cancel.is_some_and(|ctx| ctx.is_cancelled()) {
+            let _ = std::fs::remove_file(&wav_path);
+            let _ = std::fs::remove_file(&tmp_srt);
+            return Err(CANCELLED.to_string());
+        }
         match event {
             CommandEvent::Stderr(line) => {
-                crate::convert::push_capped(&mut last_err, &String::from_utf8_lossy(&line));
+                let text = String::from_utf8_lossy(&line);
+                if let Some(idx) = text.find("progress =") {
+                    let digits: String = text[idx + "progress =".len()..]
+                        .trim_start()
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit() || *c == '%')
+                        .filter(|c| c.is_ascii_digit())
+                        .collect();
+                    if let Ok(pct) = digits.parse::<f64>() {
+                        emit_whisper_progress_phase(
+                            app,
+                            job_id,
+                            10.0 + pct.clamp(0.0, 100.0) * 0.9,
+                            Some("yazıya dökülüyor"),
+                        );
+                    }
+                }
+                crate::convert::push_capped(&mut last_err, &text);
             }
             CommandEvent::Error(e) => crate::convert::push_capped(&mut last_err, &e),
             CommandEvent::Terminated(payload) => {
+                if cancel.is_some_and(|ctx| ctx.is_cancelled()) {
+                    let _ = std::fs::remove_file(&wav_path);
+                    let _ = std::fs::remove_file(&tmp_srt);
+                    return Err(CANCELLED.to_string());
+                }
                 if payload.code == Some(0) {
                     ok = true;
                 } else if last_err.trim().is_empty() {
@@ -374,6 +432,10 @@ pub(crate) async fn run_transcribe(
         }
     }
     let _ = std::fs::remove_file(&wav_path);
+    if cancel.is_some_and(|ctx| ctx.is_cancelled()) {
+        let _ = std::fs::remove_file(&tmp_srt);
+        return Err(CANCELLED.to_string());
+    }
     if !ok {
         let _ = std::fs::remove_file(&tmp_srt);
         return Err(format!(
@@ -384,7 +446,7 @@ pub(crate) async fn run_transcribe(
     // Farklı sürücüde rename düşebilir — kopyala + sil.
     std::fs::copy(&tmp_srt, &final_srt).map_err(|e| format!("Altyazı dosyası yazılamadı: {e}"))?;
     let _ = std::fs::remove_file(&tmp_srt);
-    emit_whisper_progress(app, job_id, 100.0);
+    emit_whisper_progress_phase(app, job_id, 100.0, Some("tamamlandı"));
     Ok(TranscriptOut {
         srt_path: final_srt,
         language: language.to_string(),
@@ -399,15 +461,26 @@ pub(crate) fn srt_preview(srt_path: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn transcribe(app: AppHandle, payload: Value) -> Result<String, String> {
+pub async fn transcribe(
+    app: AppHandle,
+    state: State<'_, ConversionState>,
+    payload: Value,
+) -> Result<String, String> {
     let input = get_str(&payload, "input_path")?;
     let job_id = get_str(&payload, "job_id")?;
     let model = get_str(&payload, "model")?;
     let language = get_str(&payload, "language")?;
+    let ctx = JobCtx::begin(&app, state.inner(), &job_id)?;
     // Tekli kuyruk (A13): CPU donmasın. Kilit YALNIZCA komut katmanında alınır;
     // `run_transcribe` yeniden almaz (yeniden-girilemez mutex → kilitlenme).
     let _guard = crate::download::QUEUE.lock().await;
-    let out = run_transcribe(&app, &input, &model, &language, &job_id).await?;
+    if ctx.is_cancelled() {
+        ctx.finish();
+        return Err(CANCELLED.to_string());
+    }
+    let out = run_transcribe(&app, &input, &model, &language, &job_id, Some(&ctx)).await;
+    ctx.finish();
+    let out = out?;
     // Dönüş şekli AYNEN korunur: {"srt_path","preview","language"} (frontend
     // `lib/whisper.ts::isTranscriptData` bunu bekler).
     let preview = srt_preview(&out.srt_path)?;
@@ -420,7 +493,11 @@ pub async fn transcribe(app: AppHandle, payload: Value) -> Result<String, String
 }
 
 #[tauri::command]
-pub async fn embed_subtitle(app: AppHandle, payload: Value) -> Result<String, String> {
+pub async fn embed_subtitle(
+    app: AppHandle,
+    state: State<'_, ConversionState>,
+    payload: Value,
+) -> Result<String, String> {
     let video = get_str(&payload, "video_path")?;
     let srt = get_str(&payload, "srt_path")?;
     let output = get_str(&payload, "output_path")?;
@@ -453,56 +530,83 @@ pub async fn embed_subtitle(app: AppHandle, payload: Value) -> Result<String, St
     .map(|s| s.to_string())
     .collect();
 
-    // Tekli kuyruk: indirme/dönüştürme/whisper ile aynı disiplin.
-    let _guard = crate::download::QUEUE.lock().await;
-    let total_ms = crate::convert::probe_duration_ms(&app, &video).await;
-    emit_whisper_progress(&app, &job_id, 0.0);
+    let ctx = JobCtx::begin(&app, state.inner(), &job_id)?;
 
-    let (mut rx, _child) = app
-        .shell()
-        .command(ffmpeg.to_string_lossy().to_string())
-        .args(args)
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    let result = async {
+        // Tekli kuyruk: indirme/dönüştürme/whisper ile aynı disiplin.
+        let _guard = crate::download::QUEUE.lock().await;
+        if ctx.is_cancelled() {
+            return Err(CANCELLED.to_string());
+        }
+        let total_ms = crate::convert::probe_duration_ms(&ctx.app, &video).await;
+        emit_whisper_progress_phase(&ctx.app, &job_id, 0.0, Some("gömülüyor"));
 
-    let mut last_err = String::new();
-    while let Some(event) = rx.recv().await {
-        match event {
-            CommandEvent::Stdout(line) => {
-                let text = String::from_utf8_lossy(&line);
-                for part in text.split(['\n', '\r']) {
-                    if let Some(ms_str) = part.strip_prefix("out_time_ms=") {
-                        if let (Some(total), Ok(ms)) = (total_ms, ms_str.trim().parse::<u64>()) {
-                            let pct = (ms as f64 / total as f64 * 100.0).clamp(0.0, 100.0);
-                            emit_whisper_progress(&app, &job_id, pct);
+        let (mut rx, child) = ctx
+            .app
+            .shell()
+            .command(ffmpeg.to_string_lossy().to_string())
+            .args(args)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        ctx.register_child(child);
+
+        let mut last_err = String::new();
+        while let Some(event) = rx.recv().await {
+            if ctx.is_cancelled() {
+                return Err(CANCELLED.to_string());
+            }
+            match event {
+                CommandEvent::Stdout(line) => {
+                    let text = String::from_utf8_lossy(&line);
+                    for part in text.split(['\n', '\r']) {
+                        if let Some(ms_str) = part.strip_prefix("out_time_ms=") {
+                            if let (Some(total), Ok(ms)) = (total_ms, ms_str.trim().parse::<u64>()) {
+                                let pct = (ms as f64 / total as f64 * 100.0).clamp(0.0, 100.0);
+                                emit_whisper_progress_phase(
+                                    &ctx.app,
+                                    &job_id,
+                                    pct,
+                                    Some("gömülüyor"),
+                                );
+                            }
                         }
                     }
                 }
-            }
-            CommandEvent::Stderr(line) => {
-                crate::convert::push_capped(&mut last_err, &String::from_utf8_lossy(&line));
-            }
-            CommandEvent::Error(e) => crate::convert::push_capped(&mut last_err, &e),
-            CommandEvent::Terminated(payload) => {
-                if payload.code == Some(0) {
-                    emit_whisper_progress(&app, &job_id, 100.0);
-                    return Ok("done".to_string());
+                CommandEvent::Stderr(line) => {
+                    crate::convert::push_capped(&mut last_err, &String::from_utf8_lossy(&line));
                 }
-                if last_err.trim().is_empty() {
-                    last_err = match payload.code {
-                        Some(code) => format!("ffmpeg exited with code {code}"),
-                        None => format!("ffmpeg terminated (signal {:?})", payload.signal),
-                    };
+                CommandEvent::Error(e) => crate::convert::push_capped(&mut last_err, &e),
+                CommandEvent::Terminated(payload) => {
+                    if ctx.is_cancelled() {
+                        return Err(CANCELLED.to_string());
+                    }
+                    if payload.code == Some(0) {
+                        emit_whisper_progress_phase(&ctx.app, &job_id, 100.0, Some("tamamlandı"));
+                        return Ok(());
+                    }
+                    if last_err.trim().is_empty() {
+                        last_err = match payload.code {
+                            Some(code) => format!("ffmpeg exited with code {code}"),
+                            None => format!("ffmpeg terminated (signal {:?})", payload.signal),
+                        };
+                    }
+                    return Err(format!(
+                        "Altyazı gömülemedi: {}",
+                        crate::convert::short_ffmpeg_error(&last_err)
+                    ));
                 }
-                return Err(format!(
-                    "Altyazı gömülemedi: {}",
-                    crate::convert::short_ffmpeg_error(&last_err)
-                ));
+                _ => {}
             }
-            _ => {}
         }
+        Err("ffmpeg ended without an exit status".to_string())
     }
-    Err("ffmpeg ended without an exit status".to_string())
+    .await;
+
+    ctx.finish();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&output);
+    }
+    result.map(|()| "done".to_string())
 }
 
 /// Gömülü altyazı akışını SRT'ye çıkar (çekirdek).
@@ -515,6 +619,7 @@ pub(crate) async fn run_extract_subtitle(
     output: &str,
     stream_index: u64,
     job_id: &str,
+    cancel: Option<&JobCtx<'_>>,
 ) -> Result<(), String> {
     let map = format!("0:s:{stream_index}");
 
@@ -541,17 +646,23 @@ pub(crate) async fn run_extract_subtitle(
     .collect();
 
     let total_ms = crate::convert::probe_duration_ms(app, video).await;
-    emit_whisper_progress(app, job_id, 0.0);
+    emit_whisper_progress_phase(app, job_id, 0.0, Some("çıkarılıyor"));
 
-    let (mut rx, _child) = app
+    let (mut rx, child) = app
         .shell()
         .command(ffmpeg.to_string_lossy().to_string())
         .args(args)
         .spawn()
         .map_err(|e| e.to_string())?;
+    if let Some(ctx) = cancel {
+        ctx.register_child(child);
+    }
 
     let mut last_err = String::new();
     while let Some(event) = rx.recv().await {
+        if cancel.is_some_and(|ctx| ctx.is_cancelled()) {
+            return Err(CANCELLED.to_string());
+        }
         match event {
             CommandEvent::Stdout(line) => {
                 let text = String::from_utf8_lossy(&line);
@@ -559,7 +670,7 @@ pub(crate) async fn run_extract_subtitle(
                     if let Some(ms_str) = part.strip_prefix("out_time_ms=") {
                         if let (Some(total), Ok(ms)) = (total_ms, ms_str.trim().parse::<u64>()) {
                             let pct = (ms as f64 / total as f64 * 100.0).clamp(0.0, 100.0);
-                            emit_whisper_progress(app, job_id, pct);
+                            emit_whisper_progress_phase(app, job_id, pct, Some("çıkarılıyor"));
                         }
                     }
                 }
@@ -569,8 +680,11 @@ pub(crate) async fn run_extract_subtitle(
             }
             CommandEvent::Error(e) => crate::convert::push_capped(&mut last_err, &e),
             CommandEvent::Terminated(payload) => {
+                if cancel.is_some_and(|ctx| ctx.is_cancelled()) {
+                    return Err(CANCELLED.to_string());
+                }
                 if payload.code == Some(0) {
-                    emit_whisper_progress(app, job_id, 100.0);
+                    emit_whisper_progress_phase(app, job_id, 100.0, Some("tamamlandı"));
                     return Ok(());
                 }
                 if last_err.contains("matches no streams")
@@ -597,7 +711,11 @@ pub(crate) async fn run_extract_subtitle(
 }
 
 #[tauri::command]
-pub async fn extract_subtitle(app: AppHandle, payload: Value) -> Result<String, String> {
+pub async fn extract_subtitle(
+    app: AppHandle,
+    state: State<'_, ConversionState>,
+    payload: Value,
+) -> Result<String, String> {
     let video = get_str(&payload, "video_path")?;
     let output = get_str(&payload, "output_srt")?;
     let job_id = get_str(&payload, "job_id")?;
@@ -605,7 +723,17 @@ pub async fn extract_subtitle(app: AppHandle, payload: Value) -> Result<String, 
         .get("stream_index")
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
+    let ctx = JobCtx::begin(&app, state.inner(), &job_id)?;
     let _guard = crate::download::QUEUE.lock().await;
-    run_extract_subtitle(&app, &video, &output, stream_index, &job_id).await?;
+    if ctx.is_cancelled() {
+        ctx.finish();
+        return Err(CANCELLED.to_string());
+    }
+    let result = run_extract_subtitle(&app, &video, &output, stream_index, &job_id, Some(&ctx)).await;
+    ctx.finish();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&output);
+    }
+    result?;
     Ok("done".to_string())
 }

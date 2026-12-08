@@ -34,6 +34,50 @@ pub struct ConversionState {
     jobs: Mutex<HashMap<String, JobHandle>>,
 }
 
+impl ConversionState {
+    /// İşi kayda alır ve iptal bayrağını döner. Aynı kimlik ikinci kez açılamaz.
+    pub(crate) fn register(&self, job_id: &str) -> Result<Arc<AtomicBool>, String> {
+        let mut jobs = self
+            .jobs
+            .lock()
+            .map_err(|_| "İş kaydı kilitli.".to_string())?;
+        if jobs.contains_key(job_id) {
+            return Err("Aynı iş kimliğiyle ikinci iş başlatılamaz.".to_string());
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        jobs.insert(
+            job_id.to_string(),
+            JobHandle {
+                cancel: cancel.clone(),
+                child: None,
+            },
+        );
+        Ok(cancel)
+    }
+
+    /// İşi iptal eder: bayrağı koyar, çalışan çocuğu öldürür, kaydı kaldırır.
+    pub(crate) fn cancel(&self, job_id: &str) -> bool {
+        let Ok(mut jobs) = self.jobs.lock() else {
+            return false;
+        };
+        let Some(mut handle) = jobs.remove(job_id) else {
+            return false;
+        };
+        handle.cancel.store(true, Ordering::SeqCst);
+        if let Some(child) = handle.child.take() {
+            let _ = child.kill();
+        }
+        true
+    }
+
+    /// Biten işin kaydını düşürür; iptal bayrağına dokunmaz.
+    pub(crate) fn finish(&self, job_id: &str) {
+        if let Ok(mut jobs) = self.jobs.lock() {
+            jobs.remove(job_id);
+        }
+    }
+}
+
 struct JobHandle {
     cancel: Arc<AtomicBool>,
     child: Option<CommandChild>,
@@ -44,11 +88,31 @@ struct JobHandle {
 pub(crate) struct JobCtx<'a> {
     pub app: &'a AppHandle,
     state: &'a ConversionState,
-    job_id: String,
+    pub job_id: String,
     cancel: Arc<AtomicBool>,
 }
 
 impl<'a> JobCtx<'a> {
+    /// İşi kayda alır. Araçlar ve dönüştürme aynı kaydı kullanır; kuyruk
+    /// kilidinden ÖNCE çağrılır ki bekleyen iş de iptal edilebilsin.
+    pub(crate) fn begin(
+        app: &'a AppHandle,
+        state: &'a ConversionState,
+        job_id: &str,
+    ) -> Result<Self, String> {
+        let cancel = state.register(job_id)?;
+        Ok(Self {
+            app,
+            state,
+            job_id: job_id.to_string(),
+            cancel,
+        })
+    }
+
+    pub(crate) fn finish(&self) {
+        self.state.finish(&self.job_id);
+    }
+
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancel.load(Ordering::SeqCst)
     }
@@ -160,20 +224,7 @@ pub async fn convert_file(
             .map_err(|e| format!("Çıktı klasörü açılamadı: {e}"))?;
     }
 
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut jobs = state.jobs.lock().map_err(|_| "Dönüşüm kaydı kilitli.".to_string())?;
-        if jobs.contains_key(&job_id) {
-            return Err("Aynı iş kimliğiyle ikinci dönüşüm başlatılamaz.".to_string());
-        }
-        jobs.insert(
-            job_id.clone(),
-            JobHandle {
-                cancel: cancel.clone(),
-                child: None,
-            },
-        );
-    }
+    let cancel = state.register(&job_id)?;
 
     // İş kaydı kilitten ÖNCE alınır: sırada beklerken gelen iptal de işaretlenir.
     let _guard = CONVERSION_LOCK.lock().await;
@@ -254,20 +305,10 @@ pub async fn convert_file(
     }
 }
 
-/// Çalışan/kuyruktaki dönüşümü iptal et.
+/// Çalışan/kuyruktaki medya işini iptal et (dönüştürme, PDF araçları ve Araçlar).
 #[tauri::command]
-pub fn convert_cancel(state: State<'_, ConversionState>, job_id: String) -> bool {
-    let Ok(mut jobs) = state.jobs.lock() else {
-        return false;
-    };
-    let Some(mut handle) = jobs.remove(&job_id) else {
-        return false;
-    };
-    handle.cancel.store(true, Ordering::SeqCst);
-    if let Some(child) = handle.child.take() {
-        let _ = child.kill();
-    }
-    true
+pub fn media_job_cancel(state: State<'_, ConversionState>, job_id: String) -> bool {
+    state.cancel(&job_id)
 }
 
 /// PDF araçları: birleştir / ayır / döndür / sıkıştır / görsellerden PDF.
@@ -344,20 +385,7 @@ pub async fn conversion_pdf_tool(
             .map_err(|e| format!("Çıktı klasörü açılamadı: {e}"))?;
     }
 
-    let cancel = Arc::new(AtomicBool::new(false));
-    {
-        let mut jobs = state.jobs.lock().map_err(|_| "Dönüşüm kaydı kilitli.".to_string())?;
-        if jobs.contains_key(&job_id) {
-            return Err("Aynı iş kimliğiyle ikinci dönüşüm başlatılamaz.".to_string());
-        }
-        jobs.insert(
-            job_id.clone(),
-            JobHandle {
-                cancel: cancel.clone(),
-                child: None,
-            },
-        );
-    }
+    let cancel = state.register(&job_id)?;
     let _guard = CONVERSION_LOCK.lock().await;
     if cancel.load(Ordering::SeqCst) {
         let _ = state.jobs.lock().map(|mut jobs| jobs.remove(&job_id));
@@ -490,4 +518,35 @@ pub(crate) fn opt_u32(options: &Value, key: &str, fallback: u32) -> u32 {
         .and_then(|value| value.as_u64())
         .map(|value| value.min(u32::MAX as u64) as u32)
         .unwrap_or(fallback)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn register_rejects_duplicate_job_id() {
+        let state = ConversionState::default();
+        let cancel = state.register("is-1").expect("ilk kayıt açılmalı");
+        assert!(!cancel.load(Ordering::SeqCst));
+        assert!(state.register("is-1").is_err(), "aynı kimlik ikinci kez açılamaz");
+    }
+
+    #[test]
+    fn cancel_sets_flag_and_removes_job() {
+        let state = ConversionState::default();
+        let cancel = state.register("is-2").expect("kayıt açılmalı");
+        assert!(state.cancel("is-2"));
+        assert!(cancel.load(Ordering::SeqCst), "iptal bayrağı işareti taşır");
+        assert!(!state.cancel("is-2"), "ikinci iptal false döner");
+    }
+
+    #[test]
+    fn finish_removes_job_without_cancelling() {
+        let state = ConversionState::default();
+        let cancel = state.register("is-3").expect("kayıt açılmalı");
+        state.finish("is-3");
+        assert!(!cancel.load(Ordering::SeqCst));
+        assert!(!state.cancel("is-3"), "biten iş artık kayıtta yok");
+    }
 }
