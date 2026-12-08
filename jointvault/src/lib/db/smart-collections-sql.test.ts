@@ -36,7 +36,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  db.exec('DELETE FROM smart_collections; DELETE FROM collections;');
+  db.exec('DELETE FROM smart_collections; DELETE FROM collections; DELETE FROM items;');
 });
 
 const insertCollection = (id: string, position: number, createdAt: string): void => {
@@ -60,6 +60,20 @@ describe('koleksiyon sırası SQL', () => {
     db.prepare(moveCollectionPositionSql(0)).run({ $1: 2, $2: '2026-05-01', $3: 'c1' });
     const row = db.prepare('SELECT position, updated_at FROM collections WHERE id = ?').get('c1');
     expect(row).toEqual({ position: 2, updated_at: '2026-05-01' });
+  });
+
+  it('kapak kaydı silinince cover_item_id NULL olur (ON DELETE SET NULL)', () => {
+    db.exec(
+      "INSERT INTO items (id, url, platform, created_at, updated_at) VALUES ('i1','https://a','x','2026-01-01','2026-01-01')",
+    );
+    db.prepare(
+      "INSERT INTO collections (id, name, cover_item_id, position, created_at, updated_at) VALUES ('c1','Kapak','i1',0,'2026-01-01','2026-01-01')",
+    ).run();
+
+    db.exec("DELETE FROM items WHERE id = 'i1'");
+
+    const row = db.prepare('SELECT cover_item_id FROM collections WHERE id = ?').get('c1');
+    expect(row).toEqual({ cover_item_id: null });
   });
 });
 
