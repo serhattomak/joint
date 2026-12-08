@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS items (
   converted_path TEXT NULL,
   -- Kaynak: telefon erişiminden arşivlenenler 'telefon:<cihaz adı>'; NULL diğer.
   source TEXT NULL,
+  -- Telefon kütüphanesi süre önbelleği: ffprobe ile bir kez ölçülür; yoksa NULL.
+  duration_ms INTEGER NULL,
   -- Yumuşak silme: NULL = arşivde, dolu = çöpte.
   deleted_at TEXT NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),

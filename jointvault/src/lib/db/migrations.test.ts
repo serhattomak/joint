@@ -307,8 +307,8 @@ describe('runMigrations — göç 13 (yumuşak silme)', () => {
     // Act
     const result = await runMigrations(sqliteExecutor(db));
 
-    // Assert: yalnız göç 13 uygulanmış; kolon ve indeks gelmiş; satır duruyor.
-    expect(result.applied).toEqual([13]);
+    // Assert: göç 13 ve sonrası uygulanmış; kolon ve indeks gelmiş; satır duruyor.
+    expect(result.applied).toEqual([13, 14]);
     expect(itemColumns(db)).toContain('deleted_at');
     const indexes = db
       .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_items_deleted_at'")
@@ -331,6 +331,57 @@ describe('runMigrations — göç 13 (yumuşak silme)', () => {
       .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_items_deleted_at'")
       .all();
     expect(indexes).toHaveLength(1);
+  });
+});
+
+describe('runMigrations — göç 14 (telefon süre önbelleği)', () => {
+  const itemColumns = (db: DatabaseSync): string[] =>
+    db
+      .prepare("SELECT name FROM pragma_table_info('items')")
+      .all()
+      .map((row) => String((row as { name: unknown }).name));
+
+  /** Göç 14 ÖNCESİ gerçek bir arşiv: items deleted_at taşır, duration_ms taşımaz. */
+  const dbAtVersion13 = (): DatabaseSync => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE items (
+      id TEXT PRIMARY KEY,
+      url TEXT NOT NULL,
+      title TEXT,
+      note TEXT,
+      platform TEXT NOT NULL DEFAULT 'other',
+      thumbnail TEXT,
+      search_text TEXT,
+      favorite INTEGER NOT NULL DEFAULT 0,
+      collection_id TEXT,
+      user_id TEXT,
+      local_path TEXT,
+      download_status TEXT NOT NULL DEFAULT 'none',
+      download_error TEXT,
+      converted_path TEXT,
+      source TEXT,
+      deleted_at TEXT,
+      created_at TEXT,
+      updated_at TEXT
+    )`);
+    db.exec('PRAGMA user_version = 13');
+    return db;
+  };
+
+  it('v13 arşive duration_ms kolonunu ekler, veriyi korur', async () => {
+    // Arrange
+    const db = dbAtVersion13();
+    db.exec(
+      "INSERT INTO items (id, url, platform, created_at, updated_at) VALUES ('i1','https://a','x','2026-01-01','2026-01-01')",
+    );
+
+    // Act
+    const result = await runMigrations(sqliteExecutor(db));
+
+    // Assert
+    expect(result.applied).toContain(14);
+    expect(itemColumns(db)).toContain('duration_ms');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM items').get()).toEqual({ n: 1 });
   });
 });
 

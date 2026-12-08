@@ -27,6 +27,7 @@ use sqlx::Row;
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, UdpSocket};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Listener, Manager};
@@ -1482,9 +1483,24 @@ async fn register_saved_file(
 
     let path = target.to_string_lossy().to_string();
     let source = format!("telefon:{}", device.name);
+    // Süre yalnız video/ses için ölçülür; ffmpeg yoksa None kalır (uydurulmaz).
+    let duration_ms = if matches!(kind_for_path(&path), "video" | "audio") {
+        crate::convert::probe_duration_ms(app, &path).await
+    } else {
+        None
+    };
     let item_id = match db(app).await {
         Ok(pool) => {
-            match archive_upload(&pool, filename, &path, collection_id.as_deref(), &source).await {
+            match archive_upload(
+                &pool,
+                filename,
+                &path,
+                collection_id.as_deref(),
+                &source,
+                duration_ms,
+            )
+            .await
+            {
                 Ok(item_id) => Some(item_id),
                 Err(e) => {
                     log::warn!("telefon arşiv kaydı düşmedi: {e}");
@@ -1519,6 +1535,7 @@ async fn archive_upload(
     path: &str,
     collection_id: Option<&str>,
     source: &str,
+    duration_ms: Option<u64>,
 ) -> Result<String, String> {
     let hash_path = path.to_string();
     let hash = tokio::task::spawn_blocking(move || crate::dupes::hash_file(&hash_path))
@@ -1533,7 +1550,7 @@ async fn archive_upload(
         Some(id) if collection_exists(pool, id).await? => Some(id),
         _ => None,
     };
-    archive_item(pool, &hash, &title, path, collection, source).await
+    archive_item(pool, &hash, &title, path, collection, source, duration_ms).await
 }
 
 async fn collection_exists(pool: &sqlx::SqlitePool, id: &str) -> Result<bool, String> {
@@ -1554,6 +1571,7 @@ pub(crate) async fn archive_item(
     path: &str,
     collection_id: Option<&str>,
     source: &str,
+    duration_ms: Option<u64>,
 ) -> Result<String, String> {
     let url = format!("telefon://dosya/{hash}");
     /* Çöpe taşınmış (yumuşak silinmiş) satır tekilleştirmeye GİRMEZ: girerse
@@ -1573,8 +1591,8 @@ pub(crate) async fn archive_item(
     let search = normalize_search_text(&[title, path]);
     sqlx::query(
         "INSERT INTO items (id, url, title, platform, search_text, collection_id, \
-         local_path, download_status, source) \
-         VALUES (?, ?, ?, 'other', ?, ?, ?, 'done', ?)",
+         local_path, download_status, source, duration_ms) \
+         VALUES (?, ?, ?, 'other', ?, ?, ?, 'done', ?, ?)",
     )
     .bind(&id)
     .bind(&url)
@@ -1583,6 +1601,7 @@ pub(crate) async fn archive_item(
     .bind(collection_id)
     .bind(path)
     .bind(source)
+    .bind(duration_ms.map(|ms| ms as i64))
     .execute(pool)
     .await
     .map_err(|e| format!("Arşiv kaydı oluşturulamadı: {e}"))?;
@@ -2207,6 +2226,8 @@ struct LibraryRow {
     title: Option<String>,
     local_path: String,
     created_at: String,
+    favorite: bool,
+    duration_ms: Option<i64>,
 }
 
 async fn taxonomy(State(app): State<AppHandle>, headers: HeaderMap) -> Response {
@@ -2355,6 +2376,8 @@ async fn library(
     if let Err(e) = require_enabled(&app) {
         return e;
     }
+    // Süre önbelleği boş kayıtları arka planda doldurur; istek beklemez.
+    schedule_duration_backfill(app.clone());
     let pool = match db(&app).await {
         Ok(p) => p,
         Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
@@ -2375,7 +2398,8 @@ async fn library(
             "title": row.title.clone().unwrap_or_else(|| "Adsız".to_string()),
             "kind": kind_for_path(&row.local_path),
             "size": size,
-            "duration": Value::Null,
+            "duration": row.duration_ms.map(|ms| ms as f64 / 1000.0),
+            "favorite": row.favorite,
             "thumbUrl": format!("/phone/thumb/{}", row.id),
             "streamUrl": format!("/phone/media/{}", row.id),
             "createdAt": row.created_at,
@@ -2392,7 +2416,7 @@ async fn db_library(
 ) -> Result<Vec<LibraryRow>, String> {
     // Silinmiş kayıt (çöp) telefona da sızmaz: masaüstü ile aynı görünürlük (I-2).
     let mut sql = String::from(
-        "SELECT i.id, i.title, i.local_path, i.created_at FROM items i \
+        "SELECT i.id, i.title, i.local_path, i.created_at, i.favorite, i.duration_ms FROM items i \
          WHERE i.local_path IS NOT NULL AND i.local_path <> '' AND i.deleted_at IS NULL",
     );
     let mut binds: Vec<String> = Vec::new();
@@ -2459,6 +2483,8 @@ async fn db_library(
                 title: r.try_get("title").map_err(|e| e.to_string())?,
                 local_path: r.try_get("local_path").map_err(|e| e.to_string())?,
                 created_at: r.try_get("created_at").map_err(|e| e.to_string())?,
+                favorite: r.try_get::<i64, _>("favorite").unwrap_or(0) == 1,
+                duration_ms: r.try_get("duration_ms").map_err(|e| e.to_string())?,
             })
         })
         .collect()
@@ -2513,7 +2539,8 @@ async fn db_library_detail(
 ) -> Result<Option<Value>, String> {
     let Some(row) = sqlx::query(
         "SELECT i.id, i.url, i.title, i.note, i.platform, i.thumbnail, i.collection_id, \
-         i.local_path, i.source, i.created_at, i.updated_at, c.name AS collection_name \
+         i.local_path, i.source, i.favorite, i.duration_ms, i.created_at, i.updated_at, \
+         c.name AS collection_name \
          FROM items i LEFT JOIN collections c ON c.id = i.collection_id \
          WHERE i.id = ? AND i.deleted_at IS NULL",
     )
@@ -2564,6 +2591,9 @@ async fn db_library_detail(
         "collectionId": row.try_get::<Option<String>,_>("collection_id").map_err(|e| e.to_string())?,
         "collectionName": row.try_get::<Option<String>,_>("collection_name").map_err(|e| e.to_string())?,
         "source": row.try_get::<Option<String>,_>("source").map_err(|e| e.to_string())?,
+        "favorite": row.try_get::<i64,_>("favorite").map_err(|e| e.to_string())? == 1,
+        "duration": row.try_get::<Option<i64>,_>("duration_ms").map_err(|e| e.to_string())?
+            .map(|ms| ms as f64 / 1000.0),
         "kind": kind,
         "size": size,
         "extension": extension,
@@ -2745,6 +2775,58 @@ async fn db(app: &AppHandle) -> Result<sqlx::SqlitePool, String> {
         .map_err(|e| format!("Arşiv veritabanına ulaşılamadı: {e}"))?;
     *guard = Some(pool.clone());
     Ok(pool)
+}
+
+// ---------------------------------------------------- süre önbelleği (arka plan)
+//
+// Kütüphane isteği ffprobe çalıştırmaz: süre yüklemede bir kez ölçülür, eski
+// kayıtlar için tek seferlik arka plan taraması `duration_ms` boş satırları
+// doldurur. ffmpeg yoksa ölçüm `None` kalır; süre uydurulmaz.
+
+static DURATION_BACKFILL: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn schedule_duration_backfill(app: AppHandle) {
+    if DURATION_BACKFILL.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = backfill_durations(&app).await {
+            log::warn!("telefon süre önbelleği tamamlanamadı: {e}");
+        }
+        DURATION_BACKFILL.store(false, Ordering::SeqCst);
+    });
+}
+
+async fn backfill_durations(app: &AppHandle) -> Result<(), String> {
+    let pool = db(app).await?;
+    let rows = sqlx::query(
+        "SELECT id, local_path FROM items \
+         WHERE duration_ms IS NULL AND local_path IS NOT NULL AND local_path <> '' \
+           AND deleted_at IS NULL LIMIT 200",
+    )
+    .fetch_all(&pool)
+    .await
+    .map_err(|e| format!("Süre taranacak kayıtlar okunamadı: {e}"))?;
+    for row in rows {
+        let Ok(id) = row.try_get::<String, _>("id") else {
+            continue;
+        };
+        let Ok(path) = row.try_get::<String, _>("local_path") else {
+            continue;
+        };
+        if !matches!(kind_for_path(&path), "video" | "audio") {
+            continue;
+        }
+        let Some(ms) = crate::convert::probe_duration_ms(app, &path).await else {
+            continue;
+        };
+        let _ = sqlx::query("UPDATE items SET duration_ms = ? WHERE id = ?")
+            .bind(ms as i64)
+            .bind(&id)
+            .execute(&pool)
+            .await;
+    }
+    Ok(())
 }
 
 struct DownloadRowInput {
@@ -3063,6 +3145,9 @@ pub fn phone_access_set_enabled(app: AppHandle, enabled: bool) -> Result<AccessS
     // Yayın dinleyiciden önce kurulur; QR hemen mDNS adını gösterebilsin.
     sync_mdns(enabled);
     notify_access_changed(&app);
+    if enabled {
+        schedule_duration_backfill(app.clone());
+    }
     Ok(status(&app))
 }
 
@@ -3526,7 +3611,7 @@ mod tests {
             "CREATE TABLE items (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT, \
              platform TEXT NOT NULL DEFAULT 'other', search_text TEXT, collection_id TEXT, \
              local_path TEXT, download_status TEXT NOT NULL DEFAULT 'none', source TEXT, \
-             deleted_at TEXT, \
+             favorite INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER, deleted_at TEXT, \
              created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '')",
         )
         .execute(&pool)
@@ -3546,6 +3631,7 @@ mod tests {
             "C:\\Telefon\\video.mp4",
             None,
             "telefon:test",
+            None,
         )
         .await
         .unwrap();
@@ -3556,6 +3642,7 @@ mod tests {
             "C:\\Telefon\\video (2).mp4",
             None,
             "telefon:test",
+            None,
         )
         .await
         .unwrap();
@@ -3573,10 +3660,60 @@ mod tests {
             "C:\\Telefon\\baska.jpg",
             None,
             "telefon:test",
+            None,
         )
         .await
         .unwrap();
         assert_ne!(first, other, "farklı içerik ayrı kayıt");
+    }
+
+    #[tokio::test]
+    async fn archive_item_stores_duration_ms() {
+        let pool = test_pool().await;
+        let id = archive_item(
+            &pool,
+            "hash-sure",
+            "klip",
+            "C:\\Telefon\\klip.mp4",
+            None,
+            "telefon:test",
+            Some(65_000),
+        )
+        .await
+        .unwrap();
+        let ms: Option<i64> = sqlx::query_scalar("SELECT duration_ms FROM items WHERE id = ?")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(ms, Some(65_000), "ölçülen süre önbelleğe yazılmalı");
+    }
+
+    #[tokio::test]
+    async fn db_library_reads_duration_and_favorite() {
+        let pool = test_pool().await;
+        let id = archive_item(
+            &pool,
+            "hash-liste",
+            "klip",
+            "C:\\Telefon\\klip.mp4",
+            None,
+            "telefon:test",
+            Some(12_500),
+        )
+        .await
+        .unwrap();
+        sqlx::query("UPDATE items SET favorite = 1 WHERE id = ?")
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let rows = db_library(&pool, &LibraryQuery::default(), 0, 48)
+            .await
+            .unwrap();
+        let row = rows.iter().find(|r| r.id == id).expect("kayıt listede");
+        assert_eq!(row.duration_ms, Some(12_500));
+        assert!(row.favorite, "favori bayrağı listede okunmalı");
     }
 
     #[tokio::test]
@@ -3592,6 +3729,7 @@ mod tests {
             "C:\\Telefon\\video.mp4",
             None,
             "telefon:test",
+            None,
         )
         .await
         .unwrap();
@@ -3609,6 +3747,7 @@ mod tests {
             "C:\\Telefon\\video (yeniden).mp4",
             None,
             "telefon:test",
+            None,
         )
         .await
         .unwrap();

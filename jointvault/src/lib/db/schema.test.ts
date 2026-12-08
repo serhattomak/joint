@@ -108,6 +108,7 @@ describe('initDb şema yolu', () => {
     // Assert: yumuşak silme kolonu ve önceki göçlerin kolonları yerinde.
     expect(cols).toContain('deleted_at');
     expect(cols).toContain('source');
+    expect(cols).toContain('duration_ms');
   });
 
   it('parça sayısı tam beklenen değerde kalır (sessiz bölünme koruması)', () => {

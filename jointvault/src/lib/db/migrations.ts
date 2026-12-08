@@ -196,6 +196,13 @@ export const MIGRATIONS: Migration[] = [
     ],
     ignore: /duplicate column name/i,
   },
+  {
+    version: 14,
+    description: 'telefon süre önbelleği',
+    // Taze arşivde göç 1 şemayı kolonla kurar; ALTER yok sayılır (R1).
+    statements: ['ALTER TABLE items ADD COLUMN duration_ms INTEGER NULL'],
+    ignore: /duplicate column name/i,
+  },
 ];
 
 /** Sürümü `current` olan bir arşivden sonra uygulanacak göçleri sırayla döndürür. */

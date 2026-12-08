@@ -587,6 +587,16 @@
     return d.toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   }
 
+  function formatDuration(seconds) {
+    if (!Number.isFinite(seconds) || seconds <= 0) return '';
+    const total = Math.round(seconds);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const two = (n) => String(n).padStart(2, '0');
+    return h > 0 ? h + ':' + two(m) + ':' + two(s) : m + ':' + two(s);
+  }
+
   function withToken(url) {
     if (!url) return '';
     try {
@@ -1446,6 +1456,13 @@
     const kind = document.createElement('span');
     kind.textContent = KIND[item.kind] || 'Dosya';
     meta.appendChild(kind);
+    const duration = formatDuration(item.duration);
+    if (duration) {
+      const d = document.createElement('span');
+      d.className = 'num';
+      d.textContent = duration;
+      meta.appendChild(d);
+    }
     const size = formatBytes(item.size);
     if (size) {
       const s = document.createElement('span');
@@ -1662,6 +1679,7 @@
     const parts = [
       detailMeta('Tür', KIND[d.kind] || 'Dosya'),
       detailMeta('Boyut', formatBytes(d.size)),
+      detailMeta('Süre', formatDuration(d.duration)),
       detailMeta('Tarih', formatDate(d.createdAt)),
       detailMeta('Koleksiyon', d.collectionName),
       detailMeta('Kategoriler', (d.categories || []).map((c) => c.name).join(', ')),
