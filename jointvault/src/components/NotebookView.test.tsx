@@ -149,6 +149,14 @@ const typeInto = async (el: HTMLInputElement | HTMLTextAreaElement, value: strin
 const textarea = (): HTMLTextAreaElement | null => container.querySelector('textarea');
 const bodyText = (): string => document.body.textContent ?? '';
 
+const menuItem = (name: string): HTMLElement => {
+  const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+    (item.textContent ?? '').includes(name),
+  );
+  if (!found) throw new Error(`menü öğesi yok: ${name}`);
+  return found;
+};
+
 const selectYemek = async (): Promise<void> => {
   const cat = allButtons().find((b) => (b.textContent ?? '').includes('Yemek'));
   if (!cat) throw new Error('kategori düğmesi yok');
@@ -263,5 +271,94 @@ describe('Defter — özeti elle düzenleme', () => {
     await click(button('Özeti yenile'));
     await click(button('Yenile'));
     expect(summarizeMock).toHaveBeenCalled();
+  });
+});
+
+describe('Defter — dışa aktarma', () => {
+  it('Dışa aktar menüsü Markdown, HTML ve Yazdır sunar; Markdown dosyaya yazılır', async () => {
+    await mount();
+    await selectYemek();
+
+    await click(button('Dışa aktar'));
+    expect(bodyText()).toContain('Markdown');
+    expect(bodyText()).toContain('HTML');
+    expect(bodyText()).toContain('Yazdır');
+
+    invokeMock.mockResolvedValue('C:\\çıktı\\yemek.md');
+    await click(menuItem('Markdown'));
+
+    expect(invokeMock).toHaveBeenCalledWith('export_backup', {
+      content: expect.stringContaining('# Yemek'),
+      suggestedName: 'yemek.md',
+      filterName: 'Markdown',
+      extensions: ['md'],
+    });
+    expect(bodyText()).toContain('Dışa aktarıldı');
+  });
+
+  it('HTML dışa aktarır ve yazdırma için gizli iframe kurar', async () => {
+    await mount();
+    await selectYemek();
+
+    invokeMock.mockResolvedValue('C:\\çıktı\\yemek.html');
+    await click(button('Dışa aktar'));
+    await click(menuItem('HTML'));
+
+    expect(invokeMock).toHaveBeenCalledWith('export_backup', {
+      content: expect.stringContaining('<!doctype html>'),
+      suggestedName: 'yemek.html',
+      filterName: 'HTML',
+      extensions: ['html'],
+    });
+
+    await click(button('Dışa aktar'));
+    await click(menuItem('Yazdır'));
+
+    const frame = document.querySelector('iframe');
+    expect(frame).not.toBeNull();
+    expect(frame?.getAttribute('srcdoc')).toContain('<!doctype html>');
+    expect(frame?.getAttribute('srcdoc')).toContain('Yemek');
+    // Yazdırma, dosya seçici açmaz.
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('5000 kayıt sınırı aşılırsa uyarır', async () => {
+    listMock.mockImplementation(async () => ({
+      rows: [
+        {
+          id: 'i1',
+          url: 'https://example.com/pizza',
+          title: 'Pizza tarifi',
+          note: null,
+          platform: 'youtube',
+          thumbnail: null,
+          favorite: false,
+          collection_id: null,
+          user_id: null,
+          local_path: null,
+          download_status: 'none',
+          download_error: null,
+          converted_path: null,
+          deleted_at: null,
+          created_at: '2026-12-01T10:00:00.000Z',
+          updated_at: '2026-12-01T10:00:00.000Z',
+          content_text: null,
+          content_markdown: null,
+          images_json: null,
+          videos_json: null,
+          author: null,
+          published_at: null,
+        },
+      ],
+      total: 6000,
+    }));
+    // Sınıflandırılmamış sayfası: kategori seçmeden de dışa aktarılabilir.
+    invokeMock.mockResolvedValue('C:\\çıktı\\siniflandirilmamis.md');
+    await mount();
+
+    await click(button('Dışa aktar'));
+    await click(menuItem('Markdown'));
+
+    expect(bodyText()).toContain('İlk 5000 kayıt dışa aktarıldı.');
   });
 });

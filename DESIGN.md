@@ -345,6 +345,12 @@ Defter, kategori başına okunabilir bir sayfadır: solda kategori ağacı, sağ
   ister; onay yoksa AI özeti yazılmaz.
 - **AI kapalıyken** özet yoksa deterministik sayısal özet gösterilir; elle yazma yine çalışır
   (ikinci bir "kural tabanlı mod" ekranı yok).
+- **Sayfa eylemleri:** Sağ üstte sıralama ve tek `Dışa aktar` menüsü: `Markdown`, `HTML`, `Yazdır`.
+  PDF ayrı motor değil, yazdırma penceresinden "PDF olarak kaydet"tir.
+- **Kapsam:** Dışa aktarma 48'lik sayfa değil, seçili kategori düğümünün **tüm alt ağacını**
+  kapsar; 5000 kayıt sınırı vardır, aşılırsa `Notice` "İlk 5000 kayıt dışa aktarıldı." der.
+- **Güvenlik:** HTML çıktısında tüm kullanıcı metni kaçırılır; yalnız `http(s)` görsel gömülür,
+  yerel yol dosya adı olarak yazılır. Dosya seçimi Rust tarafındadır (`export_backup`).
 
 ## Filtre paneli
 

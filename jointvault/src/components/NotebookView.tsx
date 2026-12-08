@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpen, FileWarning, RefreshCw, Tag as TagIcon } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import { BookOpen, Code2, Download, FileText, FileWarning, Printer, RefreshCw, Tag as TagIcon } from 'lucide-react';
 import {
   getAllTagsByItem,
   listCategoriesWithCounts,
@@ -13,12 +14,15 @@ import type { Item, Tag } from '@/lib/db/types';
 import { getAiStatus, isAiEnabled, summarizeCategory } from '@/lib/ai';
 import { parseArticleImages } from '@/lib/scraper';
 import { buildNumericSummary, extractLinks } from '@/lib/notebook';
+import { renderNotebookHtml, renderNotebookMarkdown, slugify, type NotebookExportInput } from '@/lib/notebook-export';
+import { categoryPathOf } from '@/lib/category-depth';
 import { openExternal } from '@/lib/external';
 import { categoryTreeOf } from '@/lib/taxonomy-view';
 import { CategoryTree } from '@/components/CategoryTree';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/input';
 import { ConfirmDialog } from '@/components/ui/alert-dialog';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
 import { useNotice } from '@/components/ui/notice';
 
 /**
@@ -28,6 +32,8 @@ import { useNotice } from '@/components/ui/notice';
  */
 
 const PAGE_SIZE = 48;
+/** Dışa aktarma tüm kategoriyi kapsar; bellek sınırı için tek sorguda 5000 kayıt. */
+const EXPORT_LIMIT = 5000;
 
 interface NotebookViewProps {
   refreshKey?: number;
@@ -62,6 +68,7 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
   const [summaryDraft, setSummaryDraft] = useState('');
   const [confirmAiOpen, setConfirmAiOpen] = useState(false);
   const [summaryBusy, setSummaryBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [aiReady, setAiReady] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const notice = useNotice();
@@ -177,6 +184,105 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
     void buildSummary();
   };
 
+  /** Dışa aktarma kapsamı: sayfa değil, seçili kategori düğümünün tüm alt ağacı. */
+  const collectExport = async (): Promise<{ input: NotebookExportInput; total: number }> => {
+    const [res, tags] = await Promise.all([
+      listNotebookItems(selected, EXPORT_LIMIT, 0, sort),
+      getAllTagsByItem(),
+    ]);
+    const title =
+      selected === null ? 'Sınıflandırılmamış' : categoryPathOf(categories ?? [], selected) || 'Defter';
+    return {
+      total: res.total,
+      input: {
+        title,
+        summary,
+        generatedAt: new Date().toISOString(),
+        items: res.rows.map((row) => ({
+          title: row.title,
+          url: row.url,
+          note: row.note,
+          platform: row.platform,
+          createdAt: row.created_at,
+          tags: (tags[row.id] ?? []).map((tag) => tag.name),
+          images: parseArticleImages(row)
+            .map((media) => media.url)
+            .filter(Boolean),
+        })),
+      },
+    };
+  };
+
+  const pushExportCap = (total: number): void => {
+    if (total > EXPORT_LIMIT) {
+      notice.push({ text: 'İlk 5000 kayıt dışa aktarıldı.', tone: 'info' });
+    }
+  };
+
+  const exportNotebook = async (format: 'md' | 'html'): Promise<void> => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { input, total } = await collectExport();
+      const content = format === 'md' ? renderNotebookMarkdown(input) : renderNotebookHtml(input);
+      const path = await invoke<string | null>('export_backup', {
+        content,
+        suggestedName: `${slugify(input.title)}.${format}`,
+        filterName: format === 'md' ? 'Markdown' : 'HTML',
+        extensions: [format],
+      });
+      if (!path) return;
+      pushExportCap(total);
+      notice.push({ text: `Dışa aktarıldı: ${path}`, tone: 'ok' });
+    } catch (e) {
+      notice.push({
+        text: typeof e === 'string' ? e : e instanceof Error ? e.message : 'Dışa aktarma başarısız.',
+        tone: 'error',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  /**
+   * PDF ayrı motorla değil, tarayıcı yazdırmasıyla alınır: HTML gizli bir
+   * iframe'e yazılır, yazdırma penceresi açılır. CSP `frame-src` engellerse
+   * kullanıcıya HTML dışa aktarma yolu söylenir.
+   */
+  const printNotebook = async (): Promise<void> => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { input, total } = await collectExport();
+      pushExportCap(total);
+      const frame = document.createElement('iframe');
+      frame.setAttribute('aria-hidden', 'true');
+      frame.style.display = 'none';
+      frame.srcdoc = renderNotebookHtml(input);
+      frame.onload = () => {
+        try {
+          frame.contentWindow?.focus();
+          frame.contentWindow?.print();
+        } catch {
+          notice.push({
+            text: 'Yazdırma engellendi; HTML olarak dışa aktarıp tarayıcıda aç.',
+            tone: 'error',
+          });
+        } finally {
+          window.setTimeout(() => frame.remove(), 1000);
+        }
+      };
+      document.body.appendChild(frame);
+    } catch (e) {
+      notice.push({
+        text: typeof e === 'string' ? e : e instanceof Error ? e.message : 'Yazdırma hazırlanamadı.',
+        tone: 'error',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const selectedName =
     selected === null ? 'Sınıflandırılmamış' : categories?.find((c) => c.id === selected)?.name ?? 'Defter';
 
@@ -251,6 +357,24 @@ export function NotebookView({ refreshKey = 0, onOpenItem, onOpenSettings }: Not
             >
               Eski
             </Button>
+            <Menu>
+              <MenuTrigger
+                render={<Button size="sm" variant="outline" disabled={exporting || loadState === 'loading'} />}
+              >
+                <Download className="size-3.5" /> Dışa aktar
+              </MenuTrigger>
+              <MenuContent align="end" className="min-w-48">
+                <MenuItem onClick={() => void exportNotebook('md')} disabled={exporting}>
+                  <FileText /> Markdown
+                </MenuItem>
+                <MenuItem onClick={() => void exportNotebook('html')} disabled={exporting}>
+                  <Code2 /> HTML
+                </MenuItem>
+                <MenuItem onClick={() => void printNotebook()} disabled={exporting}>
+                  <Printer /> Yazdır
+                </MenuItem>
+              </MenuContent>
+            </Menu>
           </div>
         </header>
 
