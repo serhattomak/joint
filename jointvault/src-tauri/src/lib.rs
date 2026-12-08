@@ -64,6 +64,7 @@ pub fn run() {
       preview::fetch_preview,
       preview_media::media_probe,
       preview_media::media_probe_cleanup,
+      preview_media::preview_media_read_text,
       pairing::get_pairing_token,
       pairing::regenerate_pairing_token,
       pairing::extension_info,

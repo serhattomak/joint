@@ -19,7 +19,7 @@ import {
   type WhisperLang,
   type WhisperStatus,
 } from '@/lib/whisper';
-import { basenameOf, embedOutputPath, splitPath, stemOf, transcriptSrtPath } from '@/lib/convert-path';
+import { basenameOf, embedOutputPath, extractSrtPath, transcriptSrtPath } from '@/lib/convert-path';
 import { toVaultSources } from '@/lib/vault-sources';
 import { useComponentInstaller } from '@/components/ComponentInstaller';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
@@ -50,14 +50,6 @@ const LANGS: { id: WhisperLang; label: string }[] = [
   { id: 'tr', label: 'Türkçe' },
   { id: 'en', label: 'İngilizce' },
 ];
-
-// Çıkarılan altyazı: <stem>-cikartilmis.srt (transkript yolundan ayrı, çakışmasın).
-function extractSrtPath(videoPath: string): string {
-  const { dir, sep, base } = splitPath(videoPath);
-  const { stem } = stemOf(base);
-  const name = `${stem}-cikartilmis.srt`;
-  return dir ? `${dir}${sep}${name}` : name;
-}
 
 export function SubtitleTool({ refreshKey, onDone, onClose }: SubtitleToolProps) {
   const [sources, setSources] = useState<SubtitleSource[]>([]);

@@ -172,3 +172,43 @@ pub async fn media_probe_cleanup(app: AppHandle, payload: Value) -> Result<Strin
     }
     Ok("done".to_string())
 }
+
+/// Altyazı dosyası kapısı: yalnız `.srt`. Renderer'a açık bir okuma komutu
+/// olduğu için kapsam dar tutulur — keyfi metin dosyası okunmaz.
+fn is_srt_path(path: &str) -> bool {
+    let trimmed = path.trim();
+    !trimmed.is_empty() && trimmed.to_ascii_lowercase().ends_with(".srt")
+}
+
+/// Oynatıcının `<track>` için altyazı metnini okur.
+///
+/// Yol renderer'dan gelir; `paths::ensure_allowed` yalnız uygulama verisi ve
+/// indirme köklerine izin verir. Asset protokolü özel indirme klasörünü
+/// kapsamadığı için okuyup Blob URL'e vermek tek güvenilir yoldur.
+#[tauri::command]
+pub fn preview_media_read_text(app: AppHandle, path: String) -> Result<String, String> {
+    if !is_srt_path(&path) {
+        return Err("Yalnız .srt altyazı dosyası okunabilir.".to_string());
+    }
+    let target = std::path::PathBuf::from(path.trim());
+    crate::paths::ensure_allowed(&app, &target)?;
+    let meta = std::fs::metadata(&target).map_err(|e| format!("Altyazı bulunamadı: {e}"))?;
+    if meta.len() > 16 * 1024 * 1024 {
+        return Err("Altyazı dosyası çok büyük.".to_string());
+    }
+    std::fs::read_to_string(&target).map_err(|e| format!("Altyazı okunamadı: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_srt_path;
+
+    #[test]
+    fn subtitle_read_guard_only_accepts_srt() {
+        assert!(is_srt_path("a.SRT"));
+        assert!(is_srt_path("C:\\v\\klip-transkript.srt"));
+        assert!(!is_srt_path("a.vtt"));
+        assert!(!is_srt_path("a.srt.exe"));
+        assert!(!is_srt_path(""));
+    }
+}

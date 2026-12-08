@@ -63,6 +63,14 @@ export function transcriptSrtPath(inputPath: string): string {
   return dir ? `${dir}${sep}${name}` : name;
 }
 
+// Çıkarılan altyazı: <stem>-cikartilmis.srt (transkript yolundan ayrı, çakışmasın).
+export function extractSrtPath(videoPath: string): string {
+  const { dir, sep, base } = splitPath(videoPath);
+  const { stem } = stemOf(base);
+  const name = `${stem}-cikartilmis.srt`;
+  return dir ? `${dir}${sep}${name}` : name;
+}
+
 // Gömülü çıktı: <stem>-altyazili.mp4 (vault'a bağlanır — A14).
 export function embedOutputPath(videoPath: string): string {
   const { dir, sep, base } = splitPath(videoPath);

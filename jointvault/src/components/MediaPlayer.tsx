@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { useOpenTarget } from '@/lib/open-target';
 import {
   AlertTriangle,
+  Captions,
   Check,
   Maximize,
   Minimize,
@@ -31,6 +32,7 @@ import {
   resolveStartTime,
   writePlaybackPosition,
 } from '@/lib/playback';
+import { srtToVtt, subtitleCandidates } from '@/lib/subtitles';
 
 const AUDIO_EXTS = new Set(['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'wma', 'opus']);
 
@@ -103,6 +105,9 @@ export function MediaPlayer({
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [hoverX, setHoverX] = useState<number>(0);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [subtitleUrl, setSubtitleUrl] = useState<string | null>(null);
+  const [subtitlesOn, setSubtitlesOn] = useState(false);
+  const subtitleUrlRef = useRef<string | null>(null);
 
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const timeRef = useRef(0);
@@ -112,6 +117,49 @@ export function MediaPlayer({
   // Güvenli dosya URL'si: dosya adındaki '#' ve '?' gibi URL kırıcı karakterleri kodla
   const safeSrc = src.replace(/#/g, '%23').replace(/\?/g, '%3F');
   const fileUrl = convertFileSrc(safeSrc);
+
+  /*
+   * Altyazı: yalnız altyazı aracının ürettiği SRT dosyaları aranır. Dosya
+   * asset protokolüne güvenmeden Rust'ın dar `.srt` kapısından okunur, VTT'ye
+   * çevrilir ve Blob URL olarak `<track>`e verilir. Bulunamazsa kontrol çizilmez.
+   */
+  useEffect(() => {
+    let cancelled = false;
+    setSubtitleUrl(null);
+    setSubtitlesOn(false);
+
+    const load = async (): Promise<void> => {
+      for (const path of subtitleCandidates(src)) {
+        try {
+          const srt = await invoke<string>('preview_media_read_text', { path });
+          const vtt = srtToVtt(srt);
+          if (!vtt) continue;
+          if (cancelled) return;
+          const url = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt' }));
+          subtitleUrlRef.current = url;
+          setSubtitleUrl(url);
+          return;
+        } catch {
+          // Aday yok/erişilemez: sıradaki dosyayı dene.
+        }
+      }
+    };
+
+    void load();
+    return () => {
+      cancelled = true;
+      if (subtitleUrlRef.current) {
+        URL.revokeObjectURL(subtitleUrlRef.current);
+        subtitleUrlRef.current = null;
+      }
+    };
+  }, [src]);
+
+  useEffect(() => {
+    if (!subtitleUrl) return;
+    const track = videoRef.current?.textTracks[0];
+    if (track) track.mode = subtitlesOn ? 'showing' : 'hidden';
+  }, [subtitleUrl, subtitlesOn]);
 
   // Dışarıdan durdurma kontrolü (örn. sinema moduna geçildiğinde gömülü oynatıcıyı sustur)
   useEffect(() => {
@@ -442,7 +490,11 @@ export function MediaPlayer({
           }
         }}
         className={`size-full object-contain ${isAudio ? 'hidden' : 'block cursor-pointer'}`}
-      />
+      >
+        {subtitleUrl && (
+          <track kind="subtitles" src={subtitleUrl} srcLang="tr" label="Türkçe" />
+        )}
+      </video>
 
       {/* Hata Durumu Bildirimi */}
       {mediaError && (
@@ -666,8 +718,24 @@ export function MediaPlayer({
             </span>
           </div>
 
-          {/* Sağ Kısım: Hız, PiP, Büyüt / Tam Ekran */}
+          {/* Sağ Kısım: Altyazı, Hız, PiP, Büyüt / Tam Ekran */}
           <div className="flex items-center gap-0.5 sm:gap-1 shrink-0 ml-auto">
+            {subtitleUrl && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setSubtitlesOn((on) => !on)}
+                className={`hover:bg-white/20 hover:text-white shrink-0 ${
+                  subtitlesOn ? 'text-primary' : 'text-white'
+                }`}
+                title={subtitlesOn ? 'Altyazıyı kapat (Türkçe)' : 'Altyazı: Türkçe'}
+                aria-label="Altyazı: Türkçe"
+                aria-pressed={subtitlesOn}
+              >
+                <Captions className="size-3.5" />
+              </Button>
+            )}
+
             {/* Oynatma Hızı Menüsü */}
             <Menu>
               <MenuTrigger
