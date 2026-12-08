@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button';
 import { PageSurface } from '@/components/ui/page-surface';
 import { Select } from '@/components/ui/select';
 import { TrimEditor } from '@/components/TrimEditor';
-import { listItems, updateItem } from '@/lib/db/client';
+import { useNotice } from '@/components/ui/notice';
+import { listItems, recordConversionJob, updateItem } from '@/lib/db/client';
 import type { Item } from '@/lib/db/types';
 import { startGif, useGifProgress, type GifFormat } from '@/lib/gif';
 import { basenameOf, gifOutputPath } from '@/lib/convert-path';
@@ -37,6 +38,7 @@ const FPSES = [10, 12, 15];
 const MAX_SECS: Record<GifFormat, number> = { gif: 15, webm: 30 };
 
 export function GifTool({ refreshKey, onDone, onClose }: GifToolProps) {
+  const notice = useNotice();
   const [sources, setSources] = useState<GifSource[]>([]);
   const [selected, setSelected] = useState<GifSource | null>(null);
   const [format, setFormat] = useState<GifFormat>('gif');
@@ -94,8 +96,10 @@ export function GifTool({ refreshKey, onDone, onClose }: GifToolProps) {
     setBusy(true);
     setError(null);
     setPercent(0);
+    const startedAt = Date.now();
     const res = await startGif(selected.inputPath, output, { format, from, to, width, fps });
     jobIdRef.current = res.jobId;
+    const durationMs = Date.now() - startedAt;
     if (!res.ok) {
       const missing = parseMissingComponent(res.error);
       if (missing) {
@@ -106,8 +110,26 @@ export function GifTool({ refreshKey, onDone, onClose }: GifToolProps) {
         if (outcome === 'unavailable') setError(missingComponentText(missing));
         return;
       }
-      setError(describeError(res.error, 'GIF/WebM üretimi başarısız.'));
+      const shown = describeError(res.error, 'GIF/WebM üretimi başarısız.');
+      setError(shown);
       setBusy(false);
+      try {
+        await recordConversionJob({
+          id: res.jobId,
+          inputPath: selected.inputPath,
+          inputs: [selected.inputPath],
+          outputPaths: [],
+          target: format,
+          sourceKind: 'video',
+          status: 'error',
+          error: shown,
+          kind: 'gif',
+          settings: { format, from, to, width, fps },
+          durationMs,
+        });
+      } catch {
+        notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
+      }
       return;
     }
     setPercent(100);
@@ -119,6 +141,22 @@ export function GifTool({ refreshKey, onDone, onClose }: GifToolProps) {
         setBusy(false);
         return;
       }
+    }
+    try {
+      await recordConversionJob({
+        id: res.jobId,
+        inputPath: selected.inputPath,
+        inputs: [selected.inputPath],
+        outputPaths: [output],
+        target: format,
+        sourceKind: 'video',
+        status: 'done',
+        kind: 'gif',
+        settings: { format, from, to, width, fps },
+        durationMs,
+      });
+    } catch {
+      notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
     }
     setOutputs((prev) => [{ label: basenameOf(output), path: output }, ...prev]);
     setBusy(false);

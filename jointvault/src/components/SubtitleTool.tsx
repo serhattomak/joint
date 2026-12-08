@@ -5,7 +5,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { PageSurface } from '@/components/ui/page-surface';
-import { getItem, getTagsForItem, listItems, updateItem } from '@/lib/db/client';
+import { useNotice } from '@/components/ui/notice';
+import { getItem, getTagsForItem, listItems, recordConversionJob, updateItem } from '@/lib/db/client';
 import { applyCategorization, categorizeAndTagItem, getAiStatus, indexItemChunks, shouldApplySuggestion } from '@/lib/ai';
 import type { Item } from '@/lib/db/types';
 import {
@@ -20,6 +21,7 @@ import {
   type WhisperStatus,
 } from '@/lib/whisper';
 import { basenameOf, embedOutputPath, extractSrtPath, transcriptSrtPath } from '@/lib/convert-path';
+import { familyOfPath } from '@/lib/conversion';
 import { toVaultSources } from '@/lib/vault-sources';
 import { useComponentInstaller } from '@/components/ComponentInstaller';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
@@ -73,6 +75,38 @@ export function SubtitleTool({ refreshKey, onDone, onClose }: SubtitleToolProps)
   } | null>(null);
   const jobIdRef = useRef<string | null>(null);
   const installer = useComponentInstaller();
+  const notice = useNotice();
+
+  const recordJob = async (
+    inputPath: string,
+    job: {
+      kind: 'embed' | 'extract' | 'transcribe';
+      target: string;
+      outputs: string[];
+      settings: Record<string, unknown>;
+      status: 'done' | 'error' | 'cancelled';
+      error?: string | null;
+      startedAt: number;
+    },
+  ): Promise<void> => {
+    try {
+      await recordConversionJob({
+        id: jobIdRef.current ?? crypto.randomUUID(),
+        inputPath,
+        inputs: [inputPath],
+        outputPaths: job.outputs,
+        target: job.target,
+        sourceKind: familyOfPath(inputPath),
+        status: job.status,
+        error: job.error ?? null,
+        kind: job.kind,
+        settings: job.settings,
+        durationMs: Date.now() - job.startedAt,
+      });
+    } catch {
+      notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
+    }
+  };
 
   useEffect(() => {
     void listItems()
@@ -159,19 +193,38 @@ export function SubtitleTool({ refreshKey, onDone, onClose }: SubtitleToolProps)
     setPercent(0);
     const transcribeJob = crypto.randomUUID();
     jobIdRef.current = transcribeJob;
+    const startedAt = Date.now();
     const res = await startTranscribe(selected.inputPath, model, lang, transcribeJob);
     if (!res.ok || !res.data) {
       if (handleMissingComponent(res.error, () => void runTranscribe())) {
         setBusy('');
         return;
       }
-      setError(res.error ?? 'Transkript üretilemedi.');
+      const shown = res.error ?? 'Transkript üretilemedi.';
+      setError(shown);
       setBusy('');
+      await recordJob(selected.inputPath, {
+        kind: 'transcribe',
+        target: 'srt',
+        outputs: [],
+        settings: { model, language: lang },
+        status: 'error',
+        error: shown,
+        startedAt,
+      });
       return;
     }
     setPercent(100);
     // A7: transkript SADECE önizleme — arşive otomatik yazılmaz.
     setTranscript(res.data);
+    await recordJob(selected.inputPath, {
+      kind: 'transcribe',
+      target: 'srt',
+      outputs: [res.data.srt_path],
+      settings: { model, language: lang },
+      status: 'done',
+      startedAt,
+    });
     setBusy('');
 
     // Whisper bittiğinde: Kayıtlı arşiv öğesi ise arka planda chunk indeksleme ve akıllı analiz tetikle
@@ -225,14 +278,25 @@ export function SubtitleTool({ refreshKey, onDone, onClose }: SubtitleToolProps)
     setPercent(0);
     const embedJob = crypto.randomUUID();
     jobIdRef.current = embedJob;
+    const startedAt = Date.now();
     const res = await embedSubtitle(selected.inputPath, srtPath, output, embedJob);
     if (!res.ok) {
       if (handleMissingComponent(res.error, () => void runEmbed(srtPath))) {
         setBusy('');
         return;
       }
-      setError(res.error ?? 'Altyazı gömülemedi.');
+      const shown = res.error ?? 'Altyazı gömülemedi.';
+      setError(shown);
       setBusy('');
+      await recordJob(selected.inputPath, {
+        kind: 'embed',
+        target: 'mp4',
+        outputs: [],
+        settings: { srt_path: srtPath },
+        status: 'error',
+        error: shown,
+        startedAt,
+      });
       return;
     }
     setPercent(100);
@@ -246,6 +310,14 @@ export function SubtitleTool({ refreshKey, onDone, onClose }: SubtitleToolProps)
         return;
       }
     }
+    await recordJob(selected.inputPath, {
+      kind: 'embed',
+      target: 'mp4',
+      outputs: [output],
+      settings: { srt_path: srtPath },
+      status: 'done',
+      startedAt,
+    });
     setOutputs((prev) => [{ label: basenameOf(output), path: output, kind: 'gömülü' }, ...prev]);
     setBusy('');
     onDone();
@@ -260,17 +332,36 @@ export function SubtitleTool({ refreshKey, onDone, onClose }: SubtitleToolProps)
     setPercent(0);
     const extractJob = crypto.randomUUID();
     jobIdRef.current = extractJob;
+    const startedAt = Date.now();
     const res = await extractSubtitle(selected.inputPath, output, extractJob, 0);
     if (!res.ok) {
       if (handleMissingComponent(res.error, () => void runExtract())) {
         setBusy('');
         return;
       }
-      setError(res.error ?? 'Altyazı çıkarılamadı.');
+      const shown = res.error ?? 'Altyazı çıkarılamadı.';
+      setError(shown);
       setBusy('');
+      await recordJob(selected.inputPath, {
+        kind: 'extract',
+        target: 'srt',
+        outputs: [],
+        settings: { stream_index: 0 },
+        status: 'error',
+        error: shown,
+        startedAt,
+      });
       return;
     }
     setPercent(100);
+    await recordJob(selected.inputPath, {
+      kind: 'extract',
+      target: 'srt',
+      outputs: [output],
+      settings: { stream_index: 0 },
+      status: 'done',
+      startedAt,
+    });
     setOutputs((prev) => [{ label: basenameOf(output), path: output, kind: 'çıkarılan' }, ...prev]);
     setBusy('');
     onDone();

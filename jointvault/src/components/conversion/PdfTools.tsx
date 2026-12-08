@@ -176,6 +176,7 @@ export function PdfTools({ onDone }: PdfToolsProps) {
     }
     const jobId = crypto.randomUUID();
     jobRef.current = jobId;
+    const startedAt = Date.now();
     setBusy(true);
     setError(null);
     setPercent(0);
@@ -195,8 +196,34 @@ export function PdfTools({ onDone }: PdfToolsProps) {
     });
     jobRef.current = null;
     setBusy(false);
+    const history = {
+      id: result.jobId,
+      inputPath: inputs[0] ?? '',
+      inputs,
+      target: 'pdf',
+      sourceKind: tool === 'images_to_pdf' ? 'image' : 'pdf',
+      kind: 'pdf',
+      settings: {
+        tool,
+        page_range: pageRange,
+        split_each: splitEach,
+        angle: Number(angle),
+        page_size: pageSize,
+      },
+      durationMs: Date.now() - startedAt,
+    };
     if (!result.ok) {
       if (!result.cancelled) setError(result.error ?? 'PDF işlemi başarısız.');
+      try {
+        await recordConversionJob({
+          ...history,
+          outputPaths: [],
+          status: result.cancelled ? 'cancelled' : 'error',
+          error: result.cancelled ? null : (result.error ?? 'PDF işlemi başarısız.'),
+        });
+      } catch {
+        notice.push({ text: 'Dönüşüm geçmişi yazılamadı.', tone: 'info' });
+      }
       return;
     }
     setPercent(100);
@@ -206,11 +233,8 @@ export function PdfTools({ onDone }: PdfToolsProps) {
     }
     try {
       await recordConversionJob({
-        id: result.jobId,
-        inputPath: inputs[0] ?? '',
+        ...history,
         outputPaths: result.outputs,
-        target: 'pdf',
-        sourceKind: tool === 'images_to_pdf' ? 'image' : 'pdf',
         status: 'done',
       });
     } catch {

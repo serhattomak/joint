@@ -354,6 +354,7 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
         const job = snapshot[index];
         const jobId = crypto.randomUUID();
         currentJobRef.current = jobId;
+        const startedAt = Date.now();
         setJobs((previous) =>
           previous.map((item, itemIndex) =>
             itemIndex === index
@@ -370,6 +371,7 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
           options: job.options,
         });
         currentJobRef.current = null;
+        const durationMs = Date.now() - startedAt;
 
         if (result.ok) {
           if (job.itemId && result.outputs[0]) {
@@ -386,10 +388,14 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
             await recordConversionJob({
               id: result.jobId,
               inputPath: job.path,
+              inputs: [job.path],
               outputPaths: result.outputs,
               target: job.target,
               sourceKind: job.family,
               status: 'done',
+              kind: 'convert',
+              settings: job.options,
+              durationMs,
             });
           } catch {
             notice.push({ text: 'Dönüşüm geçmişi yazılamadı.', tone: 'info' });
@@ -416,10 +422,14 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
             await recordConversionJob({
               id: result.jobId,
               inputPath: job.path,
+              inputs: [job.path],
               outputPaths: [],
               target: job.target,
               sourceKind: job.family,
               status: 'cancelled',
+              kind: 'convert',
+              settings: job.options,
+              durationMs,
             });
           } catch {
             /* geçmiş yazımı başarısızsa iş sonucu değişmez */
@@ -439,11 +449,15 @@ export function ConversionStudio({ refreshKey, onDone }: ConversionStudioProps) 
             await recordConversionJob({
               id: result.jobId,
               inputPath: job.path,
+              inputs: [job.path],
               outputPaths: [],
               target: job.target,
               sourceKind: job.family,
               status: 'error',
               error: shown,
+              kind: 'convert',
+              settings: job.options,
+              durationMs,
             });
           } catch {
             /* geçmiş yazımı başarısızsa iş sonucu değişmez */

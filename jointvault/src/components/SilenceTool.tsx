@@ -4,7 +4,8 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PageSurface } from '@/components/ui/page-surface';
-import { listItems, updateItem } from '@/lib/db/client';
+import { useNotice } from '@/components/ui/notice';
+import { listItems, recordConversionJob, updateItem } from '@/lib/db/client';
 import type { Item } from '@/lib/db/types';
 import { startSilence, useSilenceProgress, type SilencePreset } from '@/lib/silence';
 import { basenameOf, silenceOutputPath } from '@/lib/convert-path';
@@ -39,6 +40,7 @@ const PRESETS: { id: SilencePreset; title: string; hint: string }[] = [
 ];
 
 export function SilenceTool({ refreshKey, onDone, onClose }: SilenceToolProps) {
+  const notice = useNotice();
   const [sources, setSources] = useState<SilenceSource[]>([]);
   const [selected, setSelected] = useState<SilenceSource | null>(null);
   const [preset, setPreset] = useState<SilencePreset>('normal');
@@ -80,8 +82,10 @@ export function SilenceTool({ refreshKey, onDone, onClose }: SilenceToolProps) {
     setBusy(true);
     setError(null);
     setPercent(0);
+    const startedAt = Date.now();
     const res = await startSilence(selected.inputPath, output, preset, preview);
     jobIdRef.current = res.jobId;
+    const durationMs = Date.now() - startedAt;
     if (!res.ok) {
       const missing = parseMissingComponent(res.error);
       if (missing) {
@@ -92,8 +96,26 @@ export function SilenceTool({ refreshKey, onDone, onClose }: SilenceToolProps) {
         if (outcome === 'unavailable') setError(missingComponentText(missing));
         return;
       }
-      setError(describeError(res.error, 'Sessizlik kırpma başarısız.'));
+      const shown = describeError(res.error, 'Sessizlik kırpma başarısız.');
+      setError(shown);
       setBusy(false);
+      try {
+        await recordConversionJob({
+          id: res.jobId,
+          inputPath: selected.inputPath,
+          inputs: [selected.inputPath],
+          outputPaths: [],
+          target: 'mp4',
+          sourceKind: 'video',
+          status: 'error',
+          error: shown,
+          kind: 'silence',
+          settings: { preset, preview },
+          durationMs,
+        });
+      } catch {
+        notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
+      }
       return;
     }
     setPercent(100);
@@ -105,6 +127,22 @@ export function SilenceTool({ refreshKey, onDone, onClose }: SilenceToolProps) {
         setBusy(false);
         return;
       }
+    }
+    try {
+      await recordConversionJob({
+        id: res.jobId,
+        inputPath: selected.inputPath,
+        inputs: [selected.inputPath],
+        outputPaths: [output],
+        target: 'mp4',
+        sourceKind: 'video',
+        status: 'done',
+        kind: 'silence',
+        settings: { preset, preview },
+        durationMs,
+      });
+    } catch {
+      notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
     }
     if (preview) setRanPreview(true);
     setOutputs((prev) => [{ label: basenameOf(output), path: output, preview }, ...prev]);

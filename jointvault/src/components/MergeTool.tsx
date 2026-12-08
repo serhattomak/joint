@@ -4,7 +4,8 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { PageSurface } from '@/components/ui/page-surface';
-import { listItems, updateItem } from '@/lib/db/client';
+import { useNotice } from '@/components/ui/notice';
+import { listItems, recordConversionJob, updateItem } from '@/lib/db/client';
 import type { Item } from '@/lib/db/types';
 import { startMerge, useMergeProgress } from '@/lib/merge';
 import { basenameOf, mergeOutputPath } from '@/lib/convert-path';
@@ -32,6 +33,7 @@ interface MergeToolProps {
 }
 
 export function MergeTool({ refreshKey, onDone, onClose }: MergeToolProps) {
+  const notice = useNotice();
   const [vaultSources, setVaultSources] = useState<MergeSource[]>([]);
   const [queue, setQueue] = useState<MergeSource[]>([]);
   const [percent, setPercent] = useState(0);
@@ -96,11 +98,13 @@ export function MergeTool({ refreshKey, onDone, onClose }: MergeToolProps) {
     setBusy(true);
     setError(null);
     setPercent(0);
+    const startedAt = Date.now();
     const res = await startMerge(
       queue.map((q) => q.inputPath),
       output,
     );
     jobIdRef.current = res.jobId;
+    const durationMs = Date.now() - startedAt;
     if (!res.ok) {
       const missing = parseMissingComponent(res.error);
       if (missing) {
@@ -111,8 +115,26 @@ export function MergeTool({ refreshKey, onDone, onClose }: MergeToolProps) {
         if (outcome === 'unavailable') setError(missingComponentText(missing));
         return;
       }
-      setError(describeError(res.error, 'Birleştirme başarısız.'));
+      const shown = describeError(res.error, 'Birleştirme başarısız.');
+      setError(shown);
       setBusy(false);
+      try {
+        await recordConversionJob({
+          id: res.jobId,
+          inputPath: queue[0].inputPath,
+          inputs: queue.map((q) => q.inputPath),
+          outputPaths: [],
+          target: 'mp4',
+          sourceKind: 'video',
+          status: 'error',
+          error: shown,
+          kind: 'merge',
+          settings: {},
+          durationMs,
+        });
+      } catch {
+        notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
+      }
       return;
     }
     setPercent(100);
@@ -125,6 +147,22 @@ export function MergeTool({ refreshKey, onDone, onClose }: MergeToolProps) {
         setBusy(false);
         return;
       }
+    }
+    try {
+      await recordConversionJob({
+        id: res.jobId,
+        inputPath: queue[0].inputPath,
+        inputs: queue.map((q) => q.inputPath),
+        outputPaths: [output],
+        target: 'mp4',
+        sourceKind: 'video',
+        status: 'done',
+        kind: 'merge',
+        settings: {},
+        durationMs,
+      });
+    } catch {
+      notice.push({ text: 'İş geçmişi yazılamadı.', tone: 'info' });
     }
     setOutputs((prev) => [{ label: basenameOf(output), path: output }, ...prev]);
     setBusy(false);
