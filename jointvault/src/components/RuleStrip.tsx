@@ -311,6 +311,7 @@ export function RuleStrip(props: RuleStripProps) {
             setSaveOpen(true);
           }}
           title="Yürürlükteki filtreyi akıllı koleksiyon olarak kaydet"
+          aria-label="Akıllı koleksiyon olarak kaydet"
         >
           <BookmarkPlus aria-hidden className="size-3.5" />
           <span className="hidden sm:inline">Akıllı koleksiyon</span>
