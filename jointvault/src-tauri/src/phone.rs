@@ -695,6 +695,10 @@ pub(crate) fn router() -> Router<AppHandle> {
         .route("/phone/library/{id}/tags/{tag_id}", delete(remove_tag))
         .route("/phone/thumb/{id}", get(thumb))
         .route("/phone/media/{id}", get(media))
+        .route("/phone/folder", get(folder))
+        .route("/phone/folder/file", get(folder_file))
+        .route("/phone/inbox", get(inbox))
+        .route("/phone/inbox/{id}/dismiss", post(inbox_dismiss))
         .route("/phone/upload/init", post(upload_init))
         .route(
             "/phone/upload/{upload_id}",
@@ -2428,6 +2432,314 @@ fn ascii_filename(name: &str) -> String {
     }
 }
 
+// ------------------------------------------------------------- klasör
+//
+// İndirme klasörünün canlı, SALT OKUNUR listesi. Kök `get_download_dir`'dir;
+// DB'ye yazılmaz. Yol güvenliği tek kapıdan geçer: mutlak/sürücü/UNC ve `..`
+// reddedilir, symlink izlenmez, canonicalize sonrası kökün altında kalınır.
+
+/// Gizli ve yardımcı/yarım dosyalar çizilmez.
+const SKIPPED_SUFFIXES: &[&str] = &[
+    ".tools", ".part", ".jv-part", ".tmp", ".download", ".meta", ".jvmeta", ".ytdl",
+];
+
+fn folder_entry_skipped(name: &str) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    SKIPPED_SUFFIXES
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
+}
+
+/// Göreli yolu bileşenlere ayırır; kaçış denemesi burada kapanır.
+fn folder_parts(rel: &str) -> Result<Vec<String>, String> {
+    let normalized = rel.trim().replace('\\', "/");
+    if normalized.starts_with('/') {
+        return Err("Geçersiz klasör yolu.".to_string());
+    }
+    let mut parts = Vec::new();
+    for part in normalized.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." || part.contains(':') {
+            return Err("Geçersiz klasör yolu.".to_string());
+        }
+        parts.push(part.to_string());
+    }
+    Ok(parts)
+}
+
+/// Kökün altındaki hedefi çözer. Her bileşen `symlink_metadata` ile yürünür:
+/// symlink izlenmez (kök dışına kaçış burada kapanır).
+fn safe_folder_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let parts = folder_parts(rel)?;
+    let root = root
+        .canonicalize()
+        .map_err(|e| format!("İndirme klasörü okunamadı: {e}"))?;
+    let mut current = root.clone();
+    for part in &parts {
+        current.push(part);
+        let meta = std::fs::symlink_metadata(&current)
+            .map_err(|_| "Yol bulunamadı.".to_string())?;
+        if meta.file_type().is_symlink() {
+            return Err("Geçersiz klasör yolu.".to_string());
+        }
+    }
+    let target = current
+        .canonicalize()
+        .map_err(|_| "Yol bulunamadı.".to_string())?;
+    if !target.starts_with(&root) {
+        return Err("Geçersiz klasör yolu.".to_string());
+    }
+    Ok(target)
+}
+
+struct FolderEntry {
+    name: String,
+    relative: String,
+    is_dir: bool,
+    kind: &'static str,
+    size: Option<u64>,
+    modified: Option<u64>,
+}
+
+fn modified_ms(meta: &std::fs::Metadata) -> Option<u64> {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+}
+
+/// Windows'un "gizli" dosya özniteliği de gizli sayılır (nokta öneki gibi).
+#[cfg(windows)]
+fn is_fs_hidden(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_attributes() & 0x2 != 0
+}
+
+#[cfg(not(windows))]
+fn is_fs_hidden(_meta: &std::fs::Metadata) -> bool {
+    false
+}
+
+fn scan_folder(
+    dir: &Path,
+    current_rel: &str,
+    q: Option<&str>,
+) -> Result<Vec<FolderEntry>, String> {
+    let needle = q.map(|q| normalize_search_text(&[q])).unwrap_or_default();
+    let mut entries = Vec::new();
+    let read = std::fs::read_dir(dir).map_err(|e| format!("Klasör okunamadı: {e}"))?;
+    for item in read.flatten() {
+        let name = item.file_name().to_string_lossy().to_string();
+        if folder_entry_skipped(&name) {
+            continue;
+        }
+        let Ok(file_type) = item.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let is_dir = file_type.is_dir();
+        if !is_dir && !file_type.is_file() {
+            continue;
+        }
+        let Ok(meta) = item.metadata() else {
+            continue;
+        };
+        if is_fs_hidden(&meta) {
+            continue;
+        }
+        if !needle.is_empty() && !normalize_search_text(&[&name]).contains(&needle) {
+            continue;
+        }
+        let relative = if current_rel.is_empty() {
+            name.clone()
+        } else {
+            format!("{current_rel}/{name}")
+        };
+        entries.push(FolderEntry {
+            name,
+            kind: if is_dir {
+                "folder"
+            } else {
+                kind_for_path(&relative)
+            },
+            relative,
+            is_dir,
+            size: if is_dir { None } else { Some(meta.len()) },
+            modified: modified_ms(&meta),
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(entries)
+}
+
+fn folder_bounds(offset: Option<i64>, limit: Option<i64>) -> (usize, usize) {
+    let offset = offset.unwrap_or(0).max(0) as usize;
+    let limit = limit.unwrap_or(200).clamp(1, 500) as usize;
+    (offset, limit)
+}
+
+/// Sorgu değerleri için yalnız güvenli ASCII + `/` bırakır.
+fn url_encode(value: &str) -> String {
+    let mut out = String::new();
+    for b in value.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct FolderQuery {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    offset: Option<i64>,
+    #[serde(default)]
+    limit: Option<i64>,
+}
+
+fn folder_root(app: &AppHandle) -> Result<PathBuf, String> {
+    crate::settings::get_download_dir(app.clone()).map(PathBuf::from)
+}
+
+fn folder_path_error(e: &str) -> Response {
+    let status = if e == "Geçersiz klasör yolu." {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::NOT_FOUND
+    };
+    err(status, e)
+}
+
+async fn folder(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    Query(query): Query<FolderQuery>,
+) -> Response {
+    if let Err(e) = authorize(&app, &headers) {
+        return e;
+    }
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    let root = match folder_root(&app) {
+        Ok(root) => root,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
+    let rel = query.path.unwrap_or_default();
+    let dir = match safe_folder_path(&root, &rel) {
+        Ok(path) => path,
+        Err(e) => return folder_path_error(&e),
+    };
+    if !crate::paths::is_allowed(&app, &dir) {
+        return err(StatusCode::BAD_REQUEST, "Geçersiz klasör yolu.");
+    }
+    if !dir.is_dir() {
+        return err(StatusCode::NOT_FOUND, "Klasör bulunamadı.");
+    }
+    let parts = match folder_parts(&rel) {
+        Ok(parts) => parts,
+        Err(e) => return folder_path_error(&e),
+    };
+    let current_rel = parts.join("/");
+    let parent = if parts.is_empty() {
+        None
+    } else {
+        Some(parts[..parts.len() - 1].join("/"))
+    };
+    let entries = match scan_folder(&dir, &current_rel, query.q.as_deref()) {
+        Ok(entries) => entries,
+        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    };
+    let (offset, limit) = folder_bounds(query.offset, query.limit);
+    let page: Vec<Value> = entries
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|entry| {
+            let encoded = url_encode(&entry.relative);
+            let mut value = json!({
+                "name": entry.name,
+                "path": entry.relative,
+                "isDir": entry.is_dir,
+                "kind": entry.kind,
+                "size": entry.size,
+                "modified": entry.modified,
+            });
+            if !entry.is_dir {
+                value["streamUrl"] = json!(format!("/phone/folder/file?path={encoded}"));
+                value["downloadUrl"] =
+                    json!(format!("/phone/folder/file?path={encoded}&download=1"));
+            }
+            value
+        })
+        .collect();
+    Json(json!({ "path": current_rel, "parent": parent, "entries": page })).into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct FolderFileQuery {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    download: Option<String>,
+    #[serde(default)]
+    token: Option<String>,
+}
+
+async fn folder_file(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    Query(query): Query<FolderFileQuery>,
+) -> Response {
+    let token = query
+        .token
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty());
+    if let Err(e) = authorize_with(&app, &headers, token) {
+        return e;
+    }
+    let root = match folder_root(&app) {
+        Ok(root) => root,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
+    let path = match safe_folder_path(&root, &query.path) {
+        Ok(path) => path,
+        Err(e) => return folder_path_error(&e),
+    };
+    if !crate::paths::is_allowed(&app, &path) {
+        return err(StatusCode::BAD_REQUEST, "Geçersiz klasör yolu.");
+    }
+    if !path.is_file() {
+        return err(StatusCode::NOT_FOUND, "Dosya bulunamadı.");
+    }
+    let filename = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "dosya".to_string());
+    let download = query.download.as_deref().map(str::trim) == Some("1");
+    serve_file(&path, &filename, &headers, !download).await
+}
+
 // ------------------------------------------------------------- kütüphane
 
 struct CategoryRow {
@@ -2750,6 +3062,123 @@ async fn library_detail(
     match db_library_detail(&pool, &id).await {
         Ok(Some(v)) => Json(v).into_response(),
         Ok(None) => err(StatusCode::NOT_FOUND, "Kayıt bulunamadı."),
+        Err(e) => err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    }
+}
+
+// --------------------------------------------------------------- Gelen
+
+struct InboxRow {
+    id: String,
+    item_id: String,
+    title: Option<String>,
+    local_path: String,
+    duration_ms: Option<i64>,
+    created_at: String,
+}
+
+/// PC'den gönderilenler: kutu satırı + kayıt join'i. Silinmiş kayıt ve
+/// yerel dosyası olmayan kayıt sızmaz; dosya diskte yoksa satır yine döner.
+async fn db_inbox(pool: &sqlx::SqlitePool) -> Result<Vec<InboxRow>, String> {
+    let rows = sqlx::query(
+        "SELECT o.id, o.item_id, i.title, i.local_path, i.duration_ms, o.created_at \
+         FROM phone_outbox o JOIN items i ON i.id = o.item_id \
+         WHERE i.deleted_at IS NULL AND i.local_path IS NOT NULL AND i.local_path <> '' \
+         ORDER BY o.created_at DESC, o.rowid DESC",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("Gelen okunamadı: {e}"))?;
+    rows.into_iter()
+        .map(|r| {
+            Ok(InboxRow {
+                id: r.try_get("id").map_err(|e| e.to_string())?,
+                item_id: r.try_get("item_id").map_err(|e| e.to_string())?,
+                title: r.try_get("title").map_err(|e| e.to_string())?,
+                local_path: r.try_get("local_path").map_err(|e| e.to_string())?,
+                duration_ms: r.try_get("duration_ms").map_err(|e| e.to_string())?,
+                created_at: r.try_get("created_at").map_err(|e| e.to_string())?,
+            })
+        })
+        .collect()
+}
+
+async fn db_dismiss_inbox(pool: &sqlx::SqlitePool, id: &str) -> Result<(), String> {
+    let result = sqlx::query("DELETE FROM phone_outbox WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("Gelen kaydı kaldırılamadı: {e}"))?;
+    if result.rows_affected() == 0 {
+        return Err("Gelen kaydı bulunamadı.".to_string());
+    }
+    Ok(())
+}
+
+fn inbox_title(row: &InboxRow) -> String {
+    if let Some(title) = row.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        return title.to_string();
+    }
+    Path::new(&row.local_path)
+        .file_stem()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "Adsız".to_string())
+}
+
+async fn inbox(State(app): State<AppHandle>, headers: HeaderMap) -> Response {
+    if let Err(e) = authorize(&app, &headers) {
+        return e;
+    }
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    let pool = match db(&app).await {
+        Ok(p) => p,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
+    let rows = match db_inbox(&pool).await {
+        Ok(rows) => rows,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let size = tokio::fs::metadata(&row.local_path)
+            .await
+            .ok()
+            .map(|m| m.len());
+        out.push(json!({
+            "id": row.id,
+            "itemId": row.item_id,
+            "title": inbox_title(&row),
+            "kind": kind_for_path(&row.local_path),
+            "size": size,
+            "duration": row.duration_ms.map(|ms| ms as f64 / 1000.0),
+            "downloadUrl": format!("/phone/media/{}?download=1", row.item_id),
+            "createdAt": row.created_at,
+        }));
+    }
+    Json(out).into_response()
+}
+
+async fn inbox_dismiss(
+    State(app): State<AppHandle>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Response {
+    if let Err(e) = authorize(&app, &headers) {
+        return e;
+    }
+    if let Err(e) = require_enabled(&app) {
+        return e;
+    }
+    let pool = match db(&app).await {
+        Ok(p) => p,
+        Err(e) => return err(StatusCode::SERVICE_UNAVAILABLE, &e),
+    };
+    match db_dismiss_inbox(&pool, &id).await {
+        Ok(()) => Json(json!({ "dismissed": true })).into_response(),
+        Err(e) if e == "Gelen kaydı bulunamadı." => err(StatusCode::NOT_FOUND, &e),
         Err(e) => err(StatusCode::SERVICE_UNAVAILABLE, &e),
     }
 }
@@ -3759,6 +4188,80 @@ pub fn phone_access_revoke(app: AppHandle, device_id: String) -> Result<(), Stri
     revoke_device(&app, &device_id)
 }
 
+// --------------------------------------------------- PC → telefon Gelen
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutboxState {
+    can_send: bool,
+    reason: Option<String>,
+}
+
+/// Gönderim kapısı: erişim açık + kayıt arşivde + yerel dosya diskte ve izinli
+/// kökte. `None` gönderilebilir demektir; `Some(neden)` pasif düğmenin nedenidir.
+async fn outbox_reason(app: &AppHandle, item_id: &str) -> Result<Option<String>, String> {
+    if !is_enabled(app) {
+        return Ok(Some(
+            "Telefon erişimi kapalı. Ayarlar → Telefon erişimi'nden aç.".to_string(),
+        ));
+    }
+    let pool = db(app).await?;
+    let row = sqlx::query("SELECT local_path, deleted_at FROM items WHERE id = ?")
+        .bind(item_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|e| format!("Kayıt okunamadı: {e}"))?;
+    let Some(row) = row else {
+        return Ok(Some("Kayıt bulunamadı.".to_string()));
+    };
+    let deleted_at: Option<String> = row.try_get("deleted_at").map_err(|e| e.to_string())?;
+    if deleted_at.is_some() {
+        return Ok(Some("Kayıt çöpte; Telefona gönderilemez.".to_string()));
+    }
+    let local: Option<String> = row.try_get("local_path").map_err(|e| e.to_string())?;
+    let Some(local) = local.filter(|p| !p.trim().is_empty()) else {
+        return Ok(Some("Yerel dosya yok. Önce indir.".to_string()));
+    };
+    let path = PathBuf::from(&local);
+    if !path.is_file() {
+        return Ok(Some("Dosya diskte bulunamadı.".to_string()));
+    }
+    if !crate::paths::is_allowed(app, &path) {
+        return Ok(Some("Dosya izinli klasörde değil.".to_string()));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+pub async fn phone_outbox_state(app: AppHandle, item_id: String) -> Result<OutboxState, String> {
+    let reason = outbox_reason(&app, &item_id).await?;
+    Ok(OutboxState {
+        can_send: reason.is_none(),
+        reason,
+    })
+}
+
+#[tauri::command]
+pub async fn phone_outbox_send(app: AppHandle, item_id: String) -> Result<(), String> {
+    if let Some(reason) = outbox_reason(&app, &item_id).await? {
+        return Err(reason);
+    }
+    let pool = db(&app).await?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    // Aynı kayıt için bekleyen tek satır: yeniden gönderim kopya üretmez.
+    sqlx::query(
+        "INSERT INTO phone_outbox (id, item_id) \
+         SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM phone_outbox WHERE item_id = ?)",
+    )
+    .bind(&id)
+    .bind(&item_id)
+    .bind(&item_id)
+    .execute(&pool)
+    .await
+    .map_err(|e| format!("Gelen kaydı yazılamadı: {e}"))?;
+    Ok(())
+}
+
 // ------------------------------------------------------------- testler
 
 #[cfg(test)]
@@ -4084,6 +4587,152 @@ mod tests {
     }
 
     #[test]
+    fn folder_paths_reject_absolute_drive_unc_and_parent() {
+        assert_eq!(
+            folder_parts("alt/klasör").unwrap(),
+            vec!["alt".to_string(), "klasör".to_string()]
+        );
+        assert_eq!(folder_parts("").unwrap(), Vec::<String>::new());
+        assert!(folder_parts("..").is_err());
+        assert!(folder_parts("a/../b").is_err());
+        assert!(folder_parts("/etc/passwd").is_err());
+        assert!(folder_parts("C:\\Windows\\win.ini").is_err());
+        assert!(folder_parts("\\\\server\\share").is_err());
+        assert_eq!(folder_bounds(None, None), (0, 200));
+        assert_eq!(folder_bounds(Some(-1), Some(0)), (0, 1));
+        assert_eq!(folder_bounds(Some(10), Some(9999)), (10, 500));
+    }
+
+    #[test]
+    fn folder_skips_hidden_and_partial_names() {
+        assert!(folder_entry_skipped(".gizli"));
+        assert!(folder_entry_skipped(".tools"));
+        assert!(folder_entry_skipped("klip.mp4.part"));
+        assert!(folder_entry_skipped("klip.mp4.jv-part"));
+        assert!(folder_entry_skipped("a.tmp"));
+        assert!(folder_entry_skipped("a.download"));
+        assert!(folder_entry_skipped("a.meta"));
+        assert!(folder_entry_skipped("a.jvmeta"));
+        assert!(folder_entry_skipped("a.ytdl"));
+        assert!(!folder_entry_skipped("tatil.mp4"));
+        assert!(!folder_entry_skipped("Şarkı.mp3"));
+    }
+
+    #[test]
+    fn folder_scan_lists_live_dir_with_turkish_search() {
+        let dir = std::env::temp_dir().join(format!(
+            "jv-folder-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("alt klasör")).unwrap();
+        std::fs::write(dir.join("Şarkı.mp3"), b"a").unwrap();
+        std::fs::write(dir.join("yemek tarifi.txt"), b"b").unwrap();
+        std::fs::write(dir.join("klip.mp4.part"), b"c").unwrap();
+        std::fs::write(dir.join(".gizli"), b"d").unwrap();
+
+        let all = scan_folder(&dir, "", None).unwrap();
+        let names: Vec<&str> = all.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(
+            names.first().copied(),
+            Some("alt klasör"),
+            "klasörler önce gelmeli: {names:?}"
+        );
+        assert!(names.contains(&"Şarkı.mp3"));
+        assert!(names.contains(&"yemek tarifi.txt"));
+        assert!(!names.contains(&"klip.mp4.part"));
+        assert!(!names.contains(&".gizli"));
+
+        let found = scan_folder(&dir, "", Some("sarki")).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "Şarkı.mp3");
+        assert_eq!(found[0].kind, "audio");
+        assert_eq!(found[0].relative, "Şarkı.mp3");
+
+        let nested = scan_folder(&dir.join("alt klasör"), "alt klasör", None).unwrap();
+        assert!(nested.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folder_path_stays_under_root_and_rejects_escape() {
+        let root = std::env::temp_dir().join(format!(
+            "jv-root-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("alt")).unwrap();
+        std::fs::write(root.join("alt").join("not.txt"), b"x").unwrap();
+
+        let resolved = safe_folder_path(&root, "alt/not.txt").unwrap();
+        assert!(resolved.ends_with(Path::new("alt").join("not.txt")));
+        assert!(safe_folder_path(&root, "").unwrap().is_dir());
+        assert!(safe_folder_path(&root, "../disari").is_err());
+        assert!(safe_folder_path(&root, "yok").is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn folder_file_serves_under_root_with_range() {
+        let root = std::env::temp_dir().join(format!(
+            "jv-serve-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("klasör")).unwrap();
+        let path = root.join("klasör").join("klip.mp4");
+        std::fs::write(&path, vec![9u8; 500]).unwrap();
+
+        let resolved = safe_folder_path(&root, "klasör/klip.mp4").unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::RANGE, "bytes=10-19".parse().unwrap());
+        let resp = serve_file(&resolved, "klip.mp4", &headers, false).await;
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        let disposition = resp
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(disposition.starts_with("attachment;"));
+        assert_eq!(resp.headers().get(header::CONTENT_RANGE).unwrap(), "bytes 10-19/500");
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(body.len(), 10);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn inbox_hides_deleted_items_and_dismiss_missing_is_404() {
+        let pool = test_pool().await;
+        let id = seed_item(&pool, "i-inbox", "https://inbox").await;
+        sqlx::query("INSERT INTO phone_outbox (id, item_id) VALUES ('o1', ?)")
+            .bind(&id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let rows = db_inbox(&pool).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].item_id, id);
+        assert_eq!(inbox_title(&rows[0]), "i-inbox");
+
+        db_soft_delete(&pool, &id).await.unwrap();
+        assert!(db_inbox(&pool).await.unwrap().is_empty(), "çöpteki kayıt Gelen'de olmamalı");
+
+        assert!(db_dismiss_inbox(&pool, "yok").await.is_err(), "olmayan satır 404");
+        assert!(db_dismiss_inbox(&pool, "o1").await.is_ok());
+        assert!(db_dismiss_inbox(&pool, "o1").await.is_err(), "ikinci kaldırma 404");
+    }
+
+    #[test]
     fn taxonomy_counts_include_the_whole_subtree() {
         let cats = vec![
             ("p".to_string(), None),
@@ -4175,6 +4824,13 @@ mod tests {
         .unwrap();
         sqlx::query(
             "CREATE TABLE phone_uploads (content_hash TEXT PRIMARY KEY, item_id TEXT NOT NULL)",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE phone_outbox (id TEXT PRIMARY KEY, item_id TEXT NOT NULL, \
+             created_at TEXT NOT NULL DEFAULT '')",
         )
         .execute(pool)
         .await

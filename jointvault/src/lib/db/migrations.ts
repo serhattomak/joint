@@ -286,6 +286,19 @@ export const MIGRATIONS: Migration[] = [
     ],
     ignore: /duplicate column name/i,
   },
+  {
+    version: 18,
+    description: 'telefon gelen kutusu',
+    // PC → telefon kutusu: yalnız bekleyen gönderimin kimliği tutulur; kayıt
+    // bilgisi items'tan okunur. Taze arşivde göç 1 şemayı kurar, burada no-op.
+    statements: [
+      `CREATE TABLE IF NOT EXISTS phone_outbox (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+      )`,
+    ],
+  },
 ];
 
 /** Sürümü `current` olan bir arşivden sonra uygulanacak göçleri sırayla döndürür. */

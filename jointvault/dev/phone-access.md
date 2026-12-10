@@ -56,6 +56,7 @@ dokunma hedefleri ≥44px'tir.
 - Eşleşme kodu QR'den ya da elle girilir; cihaz adı sorulur. `/pair#<kod>`
   adresinde eşleşme kendiliğinden başlar; hash yoksa form gösterilir.
 - Üç sekme: **Gönder · Kütüphane · Transferler**. Cihaz token'ı yokken sekmeler kilitlidir.
+  (v4'te dördüncü sekme **Gelen** eklendi; bkz. "v4 sözleşmesi".)
 - **Gönder › Bağlantı:** link yapıştırılır, formatlar otomatik gelir. Varsayılan
   "En iyi kalite (otomatik)". Düz dosya linkinde format kavramı yoktur.
 - **Gönder › Dosya:** çoklu seçim, sıralı yükleme, dosya başına yüzde ve iptal.
@@ -381,4 +382,91 @@ seçenektir. Bu fazda HTTPS/PWA kodu yazılmadı.
   yok.
 - Gelecekte gerekirse aynı Bearer/Host/Origin kapıları arkasında SSE veya
   WebSocket eklenir; bugünkü sözleşme değişmez.
+
+## v4 sözleşmesi (telefon aktarımı)
+
+v1/v2/v3 sözleşmesi aynen geçerlidir; aşağıdakiler eklenmiştir.
+
+### Dört sekme
+
+Telefon sayfası **Gönder · Kütüphane · Transferler · Gelen** sekmelerini taşır.
+Gelen sekmesi bekleyen kayıt sayısını rozet olarak gösterir. Rozet, sayfa açıkken
+mevcut 3 sn'lik `/phone/state` yoklamasına eklenen `/phone/inbox` isteğiyle
+canlıdır; sayfa kapalıyken sayı bir sonraki açılışta görünür. HTTP/PWA kararı
+değişmez: push/WebSocket yoktur, kopya bunu dürüstçe söyler.
+
+### Klasör görünümü
+
+Kütüphane üstünde **Arşiv · Klasör** segmenti durur. Klasör, `settings::get_download_dir`
+kökünün canlı listesidir; alt klasörler breadcrumb + Yukarı ile gezilir.
+
+| Uç | Sorgu | Döner |
+|---|---|---|
+| `GET /phone/folder` | `path`, `q`, `offset`, `limit` | `{path, parent, entries:[{name, path, isDir, kind, size, modified, streamUrl?, downloadUrl?}]}` |
+| `GET /phone/folder/file` | `path`, `download` | dosya akışı (200/206), `Content-Disposition: attachment; filename*=UTF-8''…` |
+
+- `path` **göreli**dir ve `/` ayırıcı kullanır. Mutlak yol, `..`, Windows
+  sürücü harfi ve UNC reddedilir (400); canonicalize sonrası hedef kökün altında
+  değilse 400/404. Symlink izlenmez: ara bileşen ya da girdi symlink ise
+  listelenmez/reddedilir. `paths.rs` izinli kök kapısı ayrıca uygulanır.
+- Gizli girdiler (`.` ile başlayanlar) ve `.tools`, `.part`, `.jv-part`, `.tmp`,
+  `.download`, `.meta`, `.jvmeta`, `.ytdl` ile bitenler atlanır.
+- Arama isimde Türkçe katlamalıdır; sıralama klasörler önce, sonra ada göre.
+  `limit` varsayılan 200, en fazla 500. `modified` epoch ms'dir; boyut
+  bilinemiyorsa `null`.
+- `streamUrl` oynatıcı için inline akıştır; `downloadUrl` attachment verir.
+  `?token=` yalnız GET'te kabul edilir; Host/Origin kapıları aynıdır.
+- Klasör **salt okunurdur**: silme/adlandırma/yükleme yoktur, DB'ye yazmaz,
+  arşiv kaydı açmaz. Aynı dosya Arşiv'de de görünebilir (biri kayıt, diğeri
+  dosyadır).
+
+### Gelen (PC → telefon)
+
+Masaüstü kayıt detayında **Telefona gönder** eylemi vardır. Yalnız
+`local_path` dolu ve `deleted_at IS NULL` kayıtlar gönderilebilir; telefon
+erişimi kapalıysa eylem pasiftir ve Türkçe neden Ayarlar → Telefon erişimi'ne
+yönlendirir; dosya diskte yoksa pasif nedeni söyler. Başarı tek `Notice` verir:
+"Telefona gönderildi. Telefonda Gelen'de görünecek."
+
+| Uç | Gövde / sorgu | Döner |
+|---|---|---|
+| `GET /phone/inbox` | — | `[{id, itemId, title, kind, size, duration, downloadUrl, createdAt}]` |
+| `POST /phone/inbox/:id/dismiss` | — | `{dismissed:true}`; yoksa 404 |
+
+- Cihaz token'ı, Host ve Origin kapıları aynıdır; yeni auth yoktur.
+- Liste `phone_outbox` ile `items` join'idir; yalnız `deleted_at IS NULL` ve
+  `local_path` dolu satırlar döner. İndirme mevcut
+  `/phone/media/:id?download=1` üzerinden yürür.
+- Dosya diskte yoksa satır yine görünür ve bunu söyler; indirme 404/hata verir
+  (sessiz yok sayma yok).
+- Aynı kayıt için bekleyen tek satır tutulur; yeniden gönderim kopya üretmez.
+
+### Şema (v4)
+
+- Göç **18**: `phone_outbox(id TEXT PRIMARY KEY, item_id TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime(...)))`; `CREATE TABLE IF NOT EXISTS`.
+  Taze arşivde `schema.sql` de taşır. Başka tablo/kolon değişikliği yok.
+
+### iOS ipucu
+
+Yalnız iPhone/iPad `userAgent`'ında, Kütüphane detayında ve Klasör dosya
+detayında tek mikro satır çizilir:
+
+- görsel: "Fotoğraflar'a: görsele uzun bas → Fotoğraflara Ekle."
+- video: "Fotoğraflar'a: oynat → paylaş → Videoyu Kaydet. İndir → Dosyalar."
+- diğer: "Dosyalar → İndirilenler."
+
+"Telefona indir" akışı değişmez (attachment + Range; blob yok); yeni modal/pencere
+yoktur. Android ve masaüstünde ipucu çizilmez.
+
+### Bilinen sınırlar (v4)
+
+- iPhone'da Fotoğraflar/Dosyalar davranışı işletim sistemi ve tarayıcıya bağlıdır;
+  uygulama yalnız ipucu verir, kaydetme akışını yönetemez. **Kullanıcı
+  doğrulaması gerekir.**
+- Klasör listing'i senkron `read_dir` ile yapılır; tek kullanıcı ve LAN için
+  yeterlidir, çok büyük klasörlerde sayfalama ilk sayfayı bekletir.
+- Gelen'de push yoktur; yeni gönderim en geç 3 sn'lik yoklamada görünür.
+- Klasörde silme/adlandırma/yükleme ve arşive otomatik içe aktarma kapsam
+  dışıdır; kopya/QR/PWA/native app/toplu zip de eklenmez.
 

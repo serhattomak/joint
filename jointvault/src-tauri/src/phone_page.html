@@ -149,7 +149,7 @@
   .row > .grow { flex: 1; min-width: 0; }
   .tabs {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 2px;
     padding: 3px;
     border: 1px solid var(--border);
@@ -157,16 +157,22 @@
     background: var(--card);
     margin-bottom: 12px;
   }
+  .tabs.segment { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tabs button {
+    position: relative;
     min-height: 44px;
     min-width: 0;
+    padding: 0 4px;
     border: 0;
     border-radius: 7px;
     background: transparent;
     color: var(--muted-fg);
     font: inherit;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     cursor: pointer;
     touch-action: manipulation;
     transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
@@ -177,6 +183,14 @@
     font-weight: 600;
   }
   .tabs button[disabled] { opacity: 0.45; cursor: default; }
+  .tab-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 18px; height: 18px; padding: 0 5px; margin-left: 5px;
+    border-radius: 999px;
+    background: var(--primary); color: var(--primary-fg);
+    font-size: 11px; font-weight: 600; line-height: 1;
+    vertical-align: 1px;
+  }
   .divider { height: 1px; background: var(--border); margin: 14px 0; border: 0; }
   .list { border-top: 1px solid var(--border); margin-top: 12px; }
   .list-row {
@@ -233,6 +247,37 @@
   .file-line .grow { flex: 1; min-width: 0; }
   .file-line .tiny { font-size: 12px; color: var(--muted-fg); }
   .file-line .bar { margin-top: 6px; }
+  .entry {
+    width: 100%;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    color: var(--fg);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .entry:last-child { border-bottom: 0; }
+  .entry.plain { border-bottom: 0; }
+  .entry:active { opacity: 0.7; }
+  .entry-icon { width: 22px; height: 22px; flex: none; color: var(--muted-fg); margin-top: 1px; }
+  .entry-icon svg { width: 22px; height: 22px; }
+  .entry-icon.dir { color: var(--primary); }
+  .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; min-width: 0; }
+  .crumbs button {
+    min-height: 44px; padding: 0 4px;
+    border: 0; border-radius: 6px; background: transparent;
+    color: var(--primary); font: inherit; font-size: 12px;
+    cursor: pointer; touch-action: manipulation;
+    overflow-wrap: anywhere;
+  }
+  .crumbs button:active { opacity: 0.7; }
+  .crumbs .sep { color: var(--muted-fg); font-size: 12px; }
+  .inbox-actions { display: flex; flex-direction: column; gap: 4px; flex: none; }
+  .inbox-actions .btn { padding: 0 10px; }
+  .ios-hint { margin: 10px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted-fg); }
   .chips { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 4px; margin: 0 -2px; scrollbar-width: none; }
   .chips::-webkit-scrollbar { display: none; }
   .chip {
@@ -400,6 +445,7 @@
     <button id="tabSendBtn" role="tab" aria-selected="true" aria-controls="panelSend" disabled>Gönder</button>
     <button id="tabLibraryBtn" role="tab" aria-selected="false" aria-controls="panelLibrary" disabled>Kütüphane</button>
     <button id="tabTransfersBtn" role="tab" aria-selected="false" aria-controls="panelTransfers" disabled>Transferler</button>
+    <button id="tabInboxBtn" role="tab" aria-selected="false" aria-controls="panelInbox" disabled>Gelen<span id="inboxBadge" class="tab-badge hidden" aria-hidden="true">0</span></button>
   </div>
 
   <!-- Eşleşme -->
@@ -473,6 +519,11 @@
 
   <!-- Kütüphane -->
   <section id="panelLibrary" role="tabpanel" aria-labelledby="tabLibraryBtn" class="hidden">
+    <div class="tabs segment" id="libraryModes" role="tablist" aria-label="Kütüphane görünümü">
+      <button id="libArchiveBtn" role="tab" aria-selected="true" aria-controls="libraryArchive">Arşiv</button>
+      <button id="libFolderBtn" role="tab" aria-selected="false" aria-controls="libraryFolder">Klasör</button>
+    </div>
+    <div id="libraryArchive">
     <div class="card">
       <h2>Kütüphane</h2>
       <p class="sub">Yerel dosyası olan kayıtlar</p>
@@ -498,6 +549,45 @@
         <p id="libraryEmptyText">Gönder sekmesinden dosya yükle; yerel dosyası olan kayıtlar burada listelenir.</p>
       </div>
       <button id="libraryMore" class="btn btn-block hidden" type="button" style="margin-top: 12px">Daha fazla yükle</button>
+    </div>
+    </div>
+
+    <div id="libraryFolder" class="hidden">
+      <div class="card">
+        <div class="row" style="align-items: center">
+          <button id="folderUp" class="btn" type="button" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
+            Yukarı
+          </button>
+          <nav id="folderCrumbs" class="crumbs grow" aria-label="Klasör yolu"></nav>
+        </div>
+        <div class="field" style="margin-top: 10px">
+          <label class="sr-only" for="folderSearch">Klasörde ara</label>
+          <input id="folderSearch" class="input" type="search" autocomplete="off" placeholder="Dosya adı ara">
+        </div>
+        <p id="folderNote" class="note" role="status" aria-live="polite"></p>
+        <div id="folderList" class="list hidden" aria-busy="false"></div>
+        <div id="folderEmpty" class="empty hidden">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+          <h3 id="folderEmptyTitle">Klasör boş</h3>
+          <p id="folderEmptyText">İndirme klasöründe burada gösterilecek dosya yok.</p>
+        </div>
+        <button id="folderMore" class="btn btn-block hidden" type="button" style="margin-top: 12px">Daha fazla yükle</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Gelen -->
+  <section id="panelInbox" role="tabpanel" aria-labelledby="tabInboxBtn" class="hidden">
+    <div class="card">
+      <h2>Gelen</h2>
+      <p class="sub">PC'den gönderilenler</p>
+      <div id="inboxList" class="list hidden" aria-busy="false"></div>
+      <div id="inboxEmpty" class="empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4z"></path><path d="m4 7 8 6 8-6"></path></svg>
+        <h3>Gelen boş</h3>
+        <p>PC'de bir kaydın detayından "Telefona gönder"e bas; kayıt burada görünür.</p>
+      </div>
     </div>
   </section>
 
@@ -543,8 +633,10 @@
   const LS_NAME = 'jv-phone-name';
   const LS_ID = 'jv-phone-id';
   const PAGE_SIZE = 24;
+  const FOLDER_PAGE_SIZE = 200;
   const CHUNK = 4 * 1024 * 1024;
   const MAX_NET_RETRIES = 8;
+  const IS_IOS = /iPhone|iPad/i.test(navigator.userAgent || '');
 
   const $ = (id) => document.getElementById(id);
   const token = () => localStorage.getItem(LS_TOKEN) || '';
@@ -562,13 +654,17 @@
     formatTimer: 0,
     sendBusy: false,
     taxonomy: null,
+    libraryMode: 'archive', // archive | folder
     library: {
       items: [], done: false, loading: false, seq: 0,
       q: '', type: '', categoryId: '', collectionId: '',
     },
+    folder: { path: '', q: '', entries: [], done: false, loading: false, seq: 0 },
+    inbox: { rows: [], loading: false },
     transfers: { rows: [], filter: 'all', key: '', loading: false },
     uploads: [],
     uploading: false,
+    detailKind: '',
     detailId: '',
     detailOpener: null,
     detailFavoriteChanged: false,
@@ -582,6 +678,7 @@
     error: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8v5"></path><path d="M12 17h.01"></path><circle cx="12" cy="12" r="9"></circle></svg>',
     media: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="9" cy="10" r="1.6"></circle><path d="m4 17 5-5 4 4 3-3 4 4"></path></svg>',
     file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v5h5"></path><path d="M6 3h8l5 5v13H6z"></path></svg>',
+    folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>',
     download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"></path><path d="m7 10 5 5 5-5"></path><path d="M5 20h14"></path></svg>',
     star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"></path></svg>',
     check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"></path></svg>',
@@ -595,7 +692,7 @@
     error: { label: 'Hata', kind: 'error' },
   };
 
-  const KIND = { video: 'Video', image: 'Görsel', audio: 'Ses', other: 'Dosya' };
+  const KIND = { video: 'Video', image: 'Görsel', audio: 'Ses', folder: 'Klasör', other: 'Dosya' };
 
   const live = (text) => {
     const box = $('live');
@@ -628,6 +725,16 @@
     return h > 0 ? h + ':' + two(m) + ':' + two(s) : m + ':' + two(s);
   }
 
+  /** Yalnız iPhone/iPad'de tek satır; Android/masaüstünde boş dize döner. */
+  function downloadHint(kind) {
+    if (!IS_IOS) return '';
+    if (kind === 'image') return "Fotoğraflar'a: görsele uzun bas → Fotoğraflara Ekle.";
+    if (kind === 'video') {
+      return "Fotoğraflar'a: oynat → paylaş → Videoyu Kaydet. İndir → Dosyalar.";
+    }
+    return 'Dosyalar → İndirilenler.';
+  }
+
   function withToken(url) {
     if (!url) return '';
     try {
@@ -656,10 +763,13 @@
     $('filePick').disabled = off || !state.signedIn;
     $('libSearch').disabled = off || !state.signedIn;
     $('libraryMore').disabled = off || state.library.loading;
+    $('folderSearch').disabled = off || !state.signedIn;
+    $('folderMore').disabled = off || state.folder.loading;
     $('categoryChips').querySelectorAll('button').forEach((b) => { b.disabled = off; });
     $('collectionChips').querySelectorAll('button').forEach((b) => { b.disabled = off; });
     $('typeChips').querySelectorAll('button').forEach((b) => { b.disabled = off; });
     $('transferChips').querySelectorAll('button').forEach((b) => { b.disabled = off; });
+    $('folderCrumbs').querySelectorAll('button').forEach((b) => { b.disabled = off; });
     document.querySelectorAll('[data-net]').forEach((el) => {
       if (el.tagName === 'BUTTON' || el.tagName === 'A') {
         el.classList.toggle('net-off', off);
@@ -685,7 +795,13 @@
     syncOfflineControls();
     if (!offline && wasOffline && state.signedIn) {
       if (state.tab === 'transfers') void loadTransfers();
-      else if (state.tab === 'library' && !state.library.items.length) void loadLibrary(true);
+      else if (state.tab === 'library' && state.libraryMode === 'folder') {
+        void loadFolder(state.folder.path, true);
+      } else if (state.tab === 'library' && !state.library.items.length) {
+        void loadLibrary(true);
+      } else if (state.tab === 'inbox') {
+        void refreshInbox();
+      }
     }
   }
 
@@ -751,6 +867,7 @@
     $('pairing').classList.remove('hidden');
     $('panelSend').classList.add('hidden');
     $('panelLibrary').classList.add('hidden');
+    $('panelInbox').classList.add('hidden');
     $('panelTransfers').classList.add('hidden');
     $('tabs').querySelectorAll('button').forEach((b) => {
       b.disabled = true;
@@ -775,6 +892,8 @@
     state.formatState = 'idle';
     state.taxonomy = null;
     state.library.items = [];
+    state.folder = { path: '', q: '', entries: [], done: false, loading: false, seq: 0 };
+    state.inbox.rows = [];
     state.transfers.key = '';
     state.transfers.rows = [];
     state.uploads.forEach((entry) => {
@@ -786,10 +905,18 @@
     $('uploadList').textContent = '';
     $('uploadList').classList.add('hidden');
     $('libraryGrid').textContent = '';
+    $('folderList').textContent = '';
+    $('folderList').classList.add('hidden');
+    $('folderNote').textContent = '';
+    $('inboxList').textContent = '';
+    $('inboxList').classList.add('hidden');
     $('transferList').textContent = '';
     $('detail').classList.add('hidden');
     document.body.classList.remove('detail-open');
     $('shell').inert = false;
+    state.detailKind = '';
+    state.detailId = '';
+    updateInboxBadge();
     $('pairCode').value = '';
     setStatus('Eşleşme gerekli', 'off');
     showPairing(message || '');
@@ -894,7 +1021,10 @@
     const tick = async () => {
       if (!state.signedIn) return;
       let ok = false;
-      if (!document.hidden) ok = await refreshStateOnce();
+      if (!document.hidden) {
+        ok = await refreshStateOnce();
+        if (ok) await refreshInbox();
+      }
       state.pollTimer = setTimeout(tick, ok ? 3000 : 5000);
     };
     void tick();
@@ -907,6 +1037,7 @@
     selectTab('send');
     await loadTaxonomy();
     await refreshStateOnce();
+    await refreshInbox();
     startStatePolling();
     void loadTransfers();
   }
@@ -920,6 +1051,7 @@
       ['send', 'tabSendBtn', 'panelSend'],
       ['library', 'tabLibraryBtn', 'panelLibrary'],
       ['transfers', 'tabTransfersBtn', 'panelTransfers'],
+      ['inbox', 'tabInboxBtn', 'panelInbox'],
     ];
     for (const [key, btn, panel] of map) {
       const active = key === tab;
@@ -927,10 +1059,29 @@
       $(panel).classList.toggle('hidden', !active);
     }
     if (tab === 'library') {
-      if (!state.library.items.length && !state.library.loading) void loadLibrary(true);
-      else void loadTaxonomy();
+      if (state.libraryMode === 'folder') {
+        void loadFolder(state.folder.path, true);
+      } else if (!state.library.items.length && !state.library.loading) {
+        void loadLibrary(true);
+      } else {
+        void loadTaxonomy();
+      }
     }
+    if (tab === 'inbox') void refreshInbox();
     if (tab === 'transfers') void loadTransfers();
+  }
+
+  function selectLibraryMode(mode) {
+    state.libraryMode = mode;
+    $('libArchiveBtn').setAttribute('aria-selected', String(mode === 'archive'));
+    $('libFolderBtn').setAttribute('aria-selected', String(mode === 'folder'));
+    $('libraryArchive').classList.toggle('hidden', mode !== 'archive');
+    $('libraryFolder').classList.toggle('hidden', mode !== 'folder');
+    if (mode === 'folder') {
+      void loadFolder(state.folder.path, true);
+    } else if (!state.library.items.length && !state.library.loading) {
+      void loadLibrary(true);
+    }
   }
 
   // ------------------------------------------------------------- taksonomi
@@ -1606,6 +1757,297 @@
     }
   }
 
+  // ------------------------------------------------------------- klasör
+
+  function renderFolderCrumbs() {
+    const box = $('folderCrumbs');
+    box.textContent = '';
+    const parts = state.folder.path ? state.folder.path.split('/') : [];
+    const add = (label, path) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.dataset.folderPath = path;
+      b.disabled = state.offline;
+      box.appendChild(b);
+    };
+    add('İndirilenler', '');
+    let acc = '';
+    for (const part of parts) {
+      acc = acc ? acc + '/' + part : part;
+      const sep = document.createElement('span');
+      sep.className = 'sep';
+      sep.setAttribute('aria-hidden', 'true');
+      sep.textContent = '›';
+      box.appendChild(sep);
+      add(part, acc);
+    }
+  }
+
+  function folderEntryLabel(entry) {
+    return [entry.name, KIND[entry.kind] || 'Dosya', entry.isDir ? '' : formatBytes(entry.size)]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
+  function buildFolderRow(entry) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'list-row entry';
+    b.dataset.folderEntry = entry.path;
+    b.dataset.isDir = entry.isDir ? '1' : '0';
+    b.setAttribute('aria-label', folderEntryLabel(entry));
+
+    const icon = document.createElement('span');
+    icon.className = 'entry-icon' + (entry.isDir ? ' dir' : '');
+    icon.innerHTML = entry.isDir ? ICON.folder : (entry.kind === 'other' ? ICON.file : ICON.media);
+    b.appendChild(icon);
+
+    const grow = document.createElement('span');
+    grow.className = 'grow';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.style.display = 'block';
+    name.textContent = entry.name;
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    const kind = document.createElement('span');
+    kind.textContent = entry.isDir ? 'Klasör' : (KIND[entry.kind] || 'Dosya');
+    meta.appendChild(kind);
+    if (!entry.isDir) {
+      const size = formatBytes(entry.size);
+      if (size) {
+        const s = document.createElement('span');
+        s.className = 'num';
+        s.textContent = size;
+        meta.appendChild(s);
+      }
+      const modified = formatDate(entry.modified);
+      if (modified) {
+        const m = document.createElement('span');
+        m.className = 'num';
+        m.textContent = modified;
+        meta.appendChild(m);
+      }
+    }
+    grow.appendChild(name);
+    grow.appendChild(meta);
+    b.appendChild(grow);
+    return b;
+  }
+
+  function updateFolderMore() {
+    const f = state.folder;
+    const more = $('folderMore');
+    more.classList.toggle('hidden', f.done || f.entries.length === 0);
+    more.disabled = f.loading || state.offline;
+  }
+
+  function renderFolder(error) {
+    const f = state.folder;
+    const list = $('folderList');
+    const empty = $('folderEmpty');
+    const note = $('folderNote');
+    renderFolderCrumbs();
+    $('folderUp').disabled = state.offline || !f.path;
+    list.textContent = '';
+    if (error) {
+      list.classList.add('hidden');
+      empty.classList.add('hidden');
+      note.textContent = 'Klasör alınamadı. Bağlantı kurulunca yeniden denenecek.';
+      note.dataset.tone = 'error';
+      updateFolderMore();
+      return;
+    }
+    note.dataset.tone = '';
+    note.textContent = '';
+    const show = f.entries.length > 0;
+    list.classList.toggle('hidden', !show);
+    empty.classList.toggle('hidden', show || f.loading);
+    if (!show && !f.loading) {
+      $('folderEmptyTitle').textContent = f.q ? 'Sonuç yok' : 'Klasör boş';
+      $('folderEmptyText').textContent = f.q
+        ? 'Arama sözcüğünü değiştir.'
+        : 'İndirme klasöründe burada gösterilecek dosya yok.';
+    }
+    const frag = document.createDocumentFragment();
+    for (const entry of f.entries) frag.appendChild(buildFolderRow(entry));
+    list.appendChild(frag);
+    updateFolderMore();
+    syncOfflineControls();
+  }
+
+  async function loadFolder(path, reset) {
+    if (!state.signedIn) return;
+    const f = state.folder;
+    if (f.loading && !reset) return;
+    if (reset) {
+      f.entries = [];
+      f.done = false;
+      f.path = path || '';
+      f.q = $('folderSearch').value.trim();
+      $('folderList').textContent = '';
+      $('folderList').classList.add('hidden');
+      $('folderEmpty').classList.add('hidden');
+      $('folderNote').textContent = '';
+      renderFolderCrumbs();
+      $('folderUp').disabled = true;
+    }
+    if (state.offline) {
+      renderFolder(true);
+      return;
+    }
+    if (f.done) {
+      updateFolderMore();
+      return;
+    }
+    f.loading = true;
+    const seq = ++f.seq;
+    const offset = f.entries.length;
+    $('folderList').setAttribute('aria-busy', 'true');
+    updateFolderMore();
+    const params = new URLSearchParams({
+      path: f.path,
+      offset: String(offset),
+      limit: String(FOLDER_PAGE_SIZE),
+    });
+    if (f.q) params.set('q', f.q);
+    try {
+      const res = await api('/phone/folder?' + params.toString());
+      if (seq !== f.seq) return;
+      if (!res.ok) throw new Error(await readError(res, 'Klasör alınamadı.'));
+      const body = await res.json();
+      if (seq !== f.seq) return;
+      f.path = body.path || '';
+      f.entries = reset ? (body.entries || []) : f.entries.concat(body.entries || []);
+      f.done = (body.entries || []).length < FOLDER_PAGE_SIZE;
+      renderFolder(false);
+      live(f.entries.length ? f.entries.length + ' dosya listelendi.' : 'Klasör boş.');
+    } catch (e) {
+      if (seq !== f.seq) return;
+      renderFolder(true);
+    } finally {
+      if (seq === f.seq) {
+        f.loading = false;
+        $('folderList').setAttribute('aria-busy', 'false');
+        updateFolderMore();
+      }
+    }
+  }
+
+  // ------------------------------------------------------------- gelen
+
+  function updateInboxBadge() {
+    const count = state.inbox.rows.length;
+    const badge = $('inboxBadge');
+    badge.textContent = count > 99 ? '99+' : String(count);
+    badge.classList.toggle('hidden', count === 0);
+  }
+
+  async function refreshInbox() {
+    if (!state.signedIn || state.offline) {
+      updateInboxBadge();
+      return;
+    }
+    try {
+      const res = await api('/phone/inbox');
+      if (!res.ok) return;
+      const rows = await res.json();
+      state.inbox.rows = Array.isArray(rows) ? rows : [];
+      updateInboxBadge();
+      if (state.tab === 'inbox') renderInbox();
+    } catch (e) {
+      /* ağ hatası: eldeki liste kalır */
+    }
+  }
+
+  function buildInboxRow(row) {
+    const wrap = document.createElement('div');
+    wrap.className = 'list-row';
+
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'entry plain grow';
+    open.dataset.inboxItem = row.itemId;
+    open.setAttribute('aria-label', (row.title || 'Kayıt') + ' kaydını aç');
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.style.display = 'block';
+    name.textContent = row.title || 'Adsız';
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    const kind = document.createElement('span');
+    kind.textContent = KIND[row.kind] || 'Dosya';
+    meta.appendChild(kind);
+    const size = formatBytes(row.size);
+    if (size) {
+      const s = document.createElement('span');
+      s.className = 'num';
+      s.textContent = size;
+      meta.appendChild(s);
+    }
+    if (row.size === null || row.size === undefined) {
+      const missing = document.createElement('span');
+      missing.textContent = 'Dosya diskte yok';
+      meta.appendChild(missing);
+    }
+    open.appendChild(name);
+    open.appendChild(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'inbox-actions';
+    const dl = document.createElement('a');
+    dl.className = 'btn';
+    dl.href = withToken(row.downloadUrl);
+    dl.download = row.title || 'dosya';
+    dl.dataset.net = '1';
+    dl.innerHTML = ICON.download;
+    dl.appendChild(document.createTextNode('İndir'));
+    dl.setAttribute('aria-label', (row.title || 'Dosya') + ' dosyasını telefona indir');
+    dl.addEventListener('click', () => live('Dosya telefona indiriliyor.'));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn btn-quiet';
+    remove.dataset.dismissInbox = row.id;
+    remove.textContent = 'Kaldır';
+    remove.setAttribute('aria-label', (row.title || 'Kayıt') + " satırını Gelen'den kaldır");
+    actions.appendChild(dl);
+    actions.appendChild(remove);
+
+    wrap.appendChild(open);
+    wrap.appendChild(actions);
+    return wrap;
+  }
+
+  function renderInbox() {
+    const rows = state.inbox.rows;
+    const list = $('inboxList');
+    const empty = $('inboxEmpty');
+    list.textContent = '';
+    const show = rows.length > 0;
+    list.classList.toggle('hidden', !show);
+    empty.classList.toggle('hidden', show);
+    if (!show) return;
+    const frag = document.createDocumentFragment();
+    for (const row of rows) frag.appendChild(buildInboxRow(row));
+    list.appendChild(frag);
+    syncOfflineControls();
+  }
+
+  async function dismissInbox(id) {
+    if (state.offline) return;
+    try {
+      const res = await api('/phone/inbox/' + encodeURIComponent(id) + '/dismiss', { method: 'POST' });
+      if (!res.ok) throw new Error(await readError(res, 'Kaldırılamadı.'));
+      state.inbox.rows = state.inbox.rows.filter((row) => row.id !== id);
+      updateInboxBadge();
+      renderInbox();
+      live('Gelen kaydı kaldırıldı.');
+    } catch (e) {
+      live(e && e.message ? e.message : 'Kaldırılamadı.');
+    }
+  }
+
   // ------------------------------------------------------------- detay
 
   function closeDetail() {
@@ -1614,9 +2056,11 @@
     document.body.classList.remove('detail-open');
     $('shell').inert = false;
     const opener = state.detailOpener;
+    const wasRecord = state.detailKind === 'record';
     state.detailOpener = null;
     state.detailId = '';
-    if (state.detailFavoriteChanged) {
+    state.detailKind = '';
+    if (wasRecord && state.detailFavoriteChanged) {
       state.detailFavoriteChanged = false;
       void loadLibrary(true);
     }
@@ -1633,6 +2077,7 @@
   async function openDetail(id, opener) {
     if (!id || !state.signedIn) return;
     if (state.offline) { live('Bağlantı yok; kayıt açılamıyor.'); return; }
+    state.detailKind = 'record';
     state.detailId = id;
     state.detailOpener = opener || null;
     $('detail').classList.remove('hidden');
@@ -1661,6 +2106,104 @@
       note.textContent = e && e.message !== 'unauthorized' ? 'Kayıt alınamadı.' : '';
       if (note.textContent) $('detailBody').appendChild(note);
     }
+  }
+
+  function openFileDetail(entry, opener) {
+    if (!state.signedIn) return;
+    if (state.offline) { live('Bağlantı yok; dosya açılamıyor.'); return; }
+    state.detailKind = 'file';
+    state.detailId = 'file:' + entry.path;
+    state.detailOpener = opener || null;
+    $('detail').classList.remove('hidden');
+    document.body.classList.add('detail-open');
+    $('shell').inert = true;
+    $('detailTitle').textContent = entry.name;
+    $('detailBody').textContent = '';
+    renderFileDetail(entry);
+    $('detailBack').focus();
+  }
+
+  function renderFileDetail(entry) {
+    const body = $('detailBody');
+    const title = entry.name;
+    if (entry.kind === 'video' && entry.streamUrl) {
+      const wrap = document.createElement('div');
+      wrap.className = 'detail-media';
+      const video = document.createElement('video');
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      video.src = withToken(entry.streamUrl);
+      video.setAttribute('aria-label', title + ' videosu');
+      wrap.appendChild(video);
+      body.appendChild(wrap);
+    } else if (entry.kind === 'audio' && entry.streamUrl) {
+      const wrap = document.createElement('div');
+      wrap.className = 'detail-media audio';
+      const audio = document.createElement('audio');
+      audio.controls = true;
+      audio.preload = 'metadata';
+      audio.src = withToken(entry.streamUrl);
+      audio.setAttribute('aria-label', title + ' sesi');
+      wrap.appendChild(audio);
+      body.appendChild(wrap);
+    } else if (entry.kind === 'image' && entry.streamUrl) {
+      const wrap = document.createElement('div');
+      wrap.className = 'detail-media';
+      const img = document.createElement('img');
+      img.src = withToken(entry.streamUrl);
+      img.alt = title;
+      wrap.appendChild(img);
+      body.appendChild(wrap);
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'detail-media audio';
+      wrap.innerHTML = ICON.file;
+      wrap.querySelector('svg').style.width = '32px';
+      wrap.querySelector('svg').style.height = '32px';
+      const p = document.createElement('p');
+      p.className = 'note';
+      p.textContent = 'Bu dosya türü tarayıcıda oynatılamaz; telefona indirilebilir.';
+      wrap.appendChild(p);
+      body.appendChild(wrap);
+    }
+
+    const h = document.createElement('h2');
+    h.textContent = title;
+    body.appendChild(h);
+
+    const meta = document.createElement('div');
+    meta.className = 'detail-meta';
+    const parts = [
+      detailMeta('Tür', KIND[entry.kind] || 'Dosya'),
+      detailMeta('Boyut', formatBytes(entry.size)),
+      detailMeta('Değiştirilme', formatDate(entry.modified)),
+      detailMeta('Yol', entry.path),
+    ].filter(Boolean);
+    for (const part of parts) meta.appendChild(part);
+    body.appendChild(meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'detail-actions';
+    const dl = document.createElement('a');
+    dl.className = 'btn btn-primary';
+    dl.href = withToken(entry.downloadUrl);
+    dl.download = entry.name;
+    dl.dataset.net = '1';
+    dl.innerHTML = ICON.download;
+    dl.appendChild(document.createTextNode('Telefona indir'));
+    dl.addEventListener('click', () => live('Dosya telefona indiriliyor.'));
+    actions.appendChild(dl);
+    body.appendChild(actions);
+
+    const hint = downloadHint(entry.kind);
+    if (hint) {
+      const p = document.createElement('p');
+      p.className = 'ios-hint';
+      p.textContent = hint;
+      body.appendChild(p);
+    }
+    syncOfflineControls();
   }
 
   async function toggleFavorite(d, btn) {
@@ -1920,6 +2463,14 @@
     actions.appendChild(del);
     body.appendChild(actions);
 
+    const hint = downloadHint(d.kind);
+    if (hint) {
+      const hintLine = document.createElement('p');
+      hintLine.className = 'ios-hint';
+      hintLine.textContent = hint;
+      body.appendChild(hintLine);
+    }
+
     const tagsBox = document.createElement('div');
     tagsBox.className = 'detail-tags';
     body.appendChild(tagsBox);
@@ -2083,18 +2634,71 @@
 
   $('tabSendBtn').addEventListener('click', () => selectTab('send'));
   $('tabLibraryBtn').addEventListener('click', () => selectTab('library'));
+  $('tabInboxBtn').addEventListener('click', () => selectTab('inbox'));
   $('tabTransfersBtn').addEventListener('click', () => selectTab('transfers'));
 
   $('tabs').addEventListener('keydown', (e) => {
     if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
     if (!state.signedIn) return;
     e.preventDefault();
-    const order = ['send', 'library', 'transfers'];
+    const order = ['send', 'library', 'transfers', 'inbox'];
     const dir = e.key === 'ArrowRight' ? 1 : -1;
     const at = order.indexOf(state.tab);
     const next = order[(at + dir + order.length) % order.length];
     selectTab(next);
-    $({ send: 'tabSendBtn', library: 'tabLibraryBtn', transfers: 'tabTransfersBtn' }[next]).focus();
+    $({
+      send: 'tabSendBtn',
+      library: 'tabLibraryBtn',
+      inbox: 'tabInboxBtn',
+      transfers: 'tabTransfersBtn',
+    }[next]).focus();
+  });
+
+  $('libArchiveBtn').addEventListener('click', () => selectLibraryMode('archive'));
+  $('libFolderBtn').addEventListener('click', () => selectLibraryMode('folder'));
+
+  let folderSearchTimer = 0;
+  $('folderSearch').addEventListener('input', () => {
+    clearTimeout(folderSearchTimer);
+    folderSearchTimer = setTimeout(() => {
+      void loadFolder(state.folder.path, true);
+    }, 300);
+  });
+
+  $('folderUp').addEventListener('click', () => {
+    if (state.offline) return;
+    const path = state.folder.path;
+    const at = path.lastIndexOf('/');
+    void loadFolder(at < 0 ? '' : path.slice(0, at), true);
+  });
+
+  $('folderCrumbs').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-folder-path]');
+    if (!btn || state.offline) return;
+    void loadFolder(btn.dataset.folderPath || '', true);
+  });
+
+  $('folderList').addEventListener('click', (e) => {
+    const row = e.target.closest('button[data-folder-entry]');
+    if (!row || state.offline) return;
+    if (row.dataset.isDir === '1') {
+      void loadFolder(row.dataset.folderEntry || '', true);
+    } else {
+      const entry = state.folder.entries.find((x) => x.path === row.dataset.folderEntry);
+      if (entry) openFileDetail(entry, row);
+    }
+  });
+
+  $('folderMore').addEventListener('click', () => { void loadFolder(state.folder.path, false); });
+
+  $('inboxList').addEventListener('click', (e) => {
+    const dismiss = e.target.closest('button[data-dismiss-inbox]');
+    if (dismiss) {
+      void dismissInbox(dismiss.dataset.dismissInbox);
+      return;
+    }
+    const open = e.target.closest('button[data-inbox-item]');
+    if (open) void openDetail(open.dataset.inboxItem, open);
   });
 
   $('sendBtn').addEventListener('click', sendUrl);

@@ -17,7 +17,7 @@
  */
 import { execSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import { OUT_DIR, endProbe, ensureOutDir, waitForCdp } from './lib/browser.mjs';
@@ -134,6 +134,7 @@ const main = async () => {
   const originallyEnabled = Boolean(before.value?.enabled);
   const createdFiles = [];
   const createdThumbs = [];
+  const createdDirs = [];
 
   try {
     /* --- 1) Kapalıyken: eşleşme yok, köprü loopback'te ------------------ */
@@ -541,6 +542,175 @@ const main = async () => {
       `${mdnsHostStatus}/${evilHostStatus}`,
     );
 
+    /* --- 5d) Klasör: canlı liste, arama, güvenlik, Range ---------------- */
+    const folderName = `jv-verify-folder-${Date.now()}`;
+    const folderDir = join(downloadRoot, folderName);
+    createdDirs.push(folderDir);
+    mkdirSync(join(folderDir, 'alt'), { recursive: true });
+    writeFileSync(join(folderDir, 'Şarkı.mp3'), Buffer.from('ses'));
+    const clipBytes = randomBytes(96 * 1024);
+    writeFileSync(join(folderDir, 'klip.mp4'), clipBytes);
+    writeFileSync(join(folderDir, 'klip.mp4.part'), Buffer.from('yarim'));
+    writeFileSync(join(folderDir, '.gizli'), Buffer.from('gizli'));
+    writeFileSync(join(folderDir, 'alt', 'not.txt'), Buffer.from('not'));
+
+    const folderUrl = (path, extra = '') =>
+      `${BRIDGE}/phone/folder?path=${encodeURIComponent(path)}${extra}`;
+    const rootList = await fetch(folderUrl(''), { headers: headers(token) });
+    const rootBody = rootList.ok ? await rootList.json() : null;
+    report(
+      'klasör kökü canlı listeleniyor',
+      rootList.status === 200 &&
+        rootBody?.path === '' &&
+        Array.isArray(rootBody?.entries) &&
+        rootBody.entries.some((e) => e.name === folderName && e.isDir),
+      `HTTP ${rootList.status}`,
+    );
+
+    const folderList = await fetch(folderUrl(folderName), { headers: headers(token) });
+    const folderBody = folderList.ok ? await folderList.json() : null;
+    const folderNames = (folderBody?.entries || []).map((e) => e.name);
+    report(
+      'klasör alt dosyaları listeliyor, gizli/yarım dosya yok',
+      folderList.status === 200 &&
+        folderNames.includes('Şarkı.mp3') &&
+        folderNames.includes('klip.mp4') &&
+        folderNames.includes('alt') &&
+        !folderNames.includes('.gizli') &&
+        !folderNames.includes('klip.mp4.part'),
+      folderNames.join(', ') || `HTTP ${folderList.status}`,
+    );
+
+    const folderSearch = await fetch(folderUrl(folderName, '&q=sarki'), {
+      headers: headers(token),
+    });
+    const searchBody = folderSearch.ok ? await folderSearch.json() : null;
+    report(
+      'klasör araması Türkçe katlamalı (sarki → Şarkı)',
+      folderSearch.status === 200 &&
+        (searchBody?.entries || []).length === 1 &&
+        searchBody.entries[0].name === 'Şarkı.mp3',
+      `HTTP ${folderSearch.status}`,
+    );
+
+    const nestedList = await fetch(folderUrl(`${folderName}/alt`), { headers: headers(token) });
+    const nestedBody = nestedList.ok ? await nestedList.json() : null;
+    report(
+      'alt klasör ve breadcrumb parent bilgisi',
+      nestedList.status === 200 &&
+        nestedBody?.path === `${folderName}/alt` &&
+        nestedBody?.parent === folderName &&
+        (nestedBody?.entries || []).some((e) => e.name === 'not.txt'),
+      `HTTP ${nestedList.status}`,
+    );
+
+    const escapeList = await fetch(folderUrl('../../Windows'), { headers: headers(token) });
+    const absoluteList = await fetch(folderUrl('C:\\Windows\\win.ini'), {
+      headers: headers(token),
+    });
+    report(
+      'klasör yolu kaçışı (.. ve sürücü) 400/404',
+      [escapeList.status, absoluteList.status].every((s) => s === 400 || s === 404),
+      `${escapeList.status}/${absoluteList.status}`,
+    );
+
+    const clipEntry = (folderBody?.entries || []).find((e) => e.name === 'klip.mp4');
+    const clipRange = clipEntry
+      ? await fetch(`${BRIDGE}${clipEntry.streamUrl}&token=${encodeURIComponent(token)}`, {
+          headers: { range: 'bytes=0-9' },
+        })
+      : null;
+    const clipPart =
+      clipRange && clipRange.status === 206
+        ? Buffer.from(await clipRange.arrayBuffer())
+        : Buffer.alloc(0);
+    report(
+      'klasör dosyası Range 206 + inline',
+      Boolean(clipRange) &&
+        clipRange.status === 206 &&
+        clipPart.length === 10 &&
+        clipPart.equals(clipBytes.subarray(0, 10)) &&
+        String(clipRange.headers.get('content-disposition') ?? '').startsWith('inline;'),
+      clipRange ? `HTTP ${clipRange.status} · ${clipPart.length} bayt` : 'girdi yok',
+    );
+
+    const clipDownload = clipEntry
+      ? await fetch(`${BRIDGE}${clipEntry.downloadUrl}&token=${encodeURIComponent(token)}`)
+      : null;
+    const clipBody = clipDownload
+      ? Buffer.from(await clipDownload.arrayBuffer())
+      : Buffer.alloc(0);
+    report(
+      'klasör dosyası attachment + bayt bayt aynı',
+      Boolean(clipDownload) &&
+        clipDownload.status === 200 &&
+        sha(clipBody) === sha(clipBytes) &&
+        String(clipDownload.headers.get('content-disposition') ?? '').startsWith('attachment;'),
+      clipDownload ? `HTTP ${clipDownload.status} · ${clipBody.length} bayt` : 'girdi yok',
+    );
+
+    /* --- 5e) Gelen: masaüstü gönder → listele → indir → kaldır -------- */
+    const inboxAnon = await fetch(`${BRIDGE}/phone/inbox`);
+    report("Gelen cihaz token'ı ister", inboxAnon.status === 401, `HTTP ${inboxAnon.status}`);
+
+    if (resumeItemId) {
+      const send = await invoke('phone_outbox_send', { itemId: resumeItemId });
+      const inboxRes = await fetch(`${BRIDGE}/phone/inbox`, { headers: headers(token) });
+      const inboxRows = inboxRes.ok ? await inboxRes.json() : [];
+      const inboxRow = Array.isArray(inboxRows)
+        ? inboxRows.find((row) => row.itemId === resumeItemId)
+        : null;
+      report(
+        "masaüstü gönderimi Gelen'de görünüyor",
+        send.ok &&
+          inboxRes.status === 200 &&
+          Boolean(inboxRow) &&
+          String(inboxRow.downloadUrl).includes('/phone/media/') &&
+          inboxRow.kind === 'other' &&
+          inboxRow.size === resumePayload.length,
+        inboxRow
+          ? `${inboxRow.title} · ${inboxRow.kind} · ${inboxRow.size} bayt`
+          : String(send.error ?? 'kayıt yok'),
+      );
+
+      if (inboxRow) {
+        const inboxDownload = await fetch(
+          `${BRIDGE}${inboxRow.downloadUrl}&token=${encodeURIComponent(token)}`,
+        );
+        const inboxBytes = inboxDownload.ok
+          ? Buffer.from(await inboxDownload.arrayBuffer())
+          : Buffer.alloc(0);
+        report(
+          'Gelen indirmesi attachment + bayt bayt aynı',
+          inboxDownload.status === 200 &&
+            sha(inboxBytes) === sha(resumePayload) &&
+            String(inboxDownload.headers.get('content-disposition') ?? '').startsWith('attachment;'),
+          `HTTP ${inboxDownload.status} · ${inboxBytes.length} bayt`,
+        );
+
+        const dismiss = await fetch(
+          `${BRIDGE}/phone/inbox/${encodeURIComponent(inboxRow.id)}/dismiss`,
+          { method: 'POST', headers: headers(token) },
+        );
+        const dismissAgain = await fetch(
+          `${BRIDGE}/phone/inbox/${encodeURIComponent(inboxRow.id)}/dismiss`,
+          { method: 'POST', headers: headers(token) },
+        );
+        const afterDismiss = await fetch(`${BRIDGE}/phone/inbox`, { headers: headers(token) });
+        const afterRows = afterDismiss.ok ? await afterDismiss.json() : [];
+        report(
+          "Gelen Kaldır 404'e düşer ve satır listeden çıkar",
+          dismiss.status === 200 &&
+            dismissAgain.status === 404 &&
+            Array.isArray(afterRows) &&
+            !afterRows.some((row) => row.id === inboxRow.id),
+          `${dismiss.status}/${dismissAgain.status}`,
+        );
+      }
+    } else {
+      report("masaüstü gönderimi Gelen'de görünüyor", false, 'arşiv kaydı yok');
+    }
+
     /* --- 6) Transfer listesi + dosya indirme (Range) -------------------- */
     const listRes = await fetch(`${BRIDGE}/phone/transfers`, { headers: headers(token) });
     const transfers = listRes.ok ? await listRes.json() : [];
@@ -761,6 +931,13 @@ const main = async () => {
     );
   } finally {
     // Test dosyalarını temizle.
+    for (const dir of createdDirs) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* kilitli değilse gider */
+      }
+    }
     for (const file of createdFiles) {
       try {
         rmSync(file, { force: true });
@@ -779,6 +956,11 @@ const main = async () => {
     await page
       .evaluate(async () => {
         try {
+          await window.__TAURI_INTERNALS__.invoke('plugin:sql|execute', {
+            db: 'sqlite:jointvault.db',
+            query: "DELETE FROM phone_outbox WHERE item_id IN (SELECT id FROM items WHERE source = 'telefon:verify-phone')",
+            values: [],
+          });
           await window.__TAURI_INTERNALS__.invoke('plugin:sql|execute', {
             db: 'sqlite:jointvault.db',
             query: "DELETE FROM downloads WHERE source = 'telefon:verify-phone'",

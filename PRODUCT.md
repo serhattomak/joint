@@ -73,13 +73,20 @@ Rakip bir ürünün dürüstçe kopyalayamayacağı mekanizma: **kaydetme, indir
 - **Telefon erişimi:** aynı ağdaki telefon, PC'deki Ayarlar → Telefon erişimi
   ekranındaki QR/kod ile eşleşir; kütüphaneyi gezer, video/sesi akıtır, "Telefona
   indir" ile dosyayı doğrudan (attachment + Range; belleğe almadan) indirir,
-  favori ve etiket değiştirir, kaydı çöpe taşır. Silme P0-1 semantiğindedir:
-  kalıcı silme yoktur, dosya diskte kalır. Kütüphane video/ses süresini
-  gösterir (ffprobe bir kez ölçer, `items.duration_ms` önbelleği). Aynı içerik
-  eşzamanlı yüklenirse tek arşiv kaydı oluşur (`phone_uploads` + transaction).
-  Trafik düz HTTP'dir; **karar verildi:** HTTP'de kalınır, PWA/HTTPS bilinçli
-  olarak kapsam dışıdır (uzaktan erişim/PWA gelecekte ihtiyaç olursa önce
-  Tailscale Serve değerlendirilir). WebSocket yok; durum polling ile tazelenir.
+  favori ve etiket değiştirir, kaydı çöpe taşır. Kütüphane üstündeki
+  **Arşiv · Klasör** segmentiyle indirme klasörünün salt okunur canlı listesi
+  gezilir (breadcrumb, arama, sayfalama; gizli/yarım dosya ve symlink yok); aynı
+  dosya Arşiv'de de görünebilir. PC'de bir kaydın detayından "Telefona gönder"
+  ile telefona düşen **Gelen** kutusu dördüncü sekmedir: başlık/tür/boyut,
+  İndir ve Kaldır. iPhone/iPad'de Kütüphane ve Klasör detayında Fotoğraflar /
+  Dosyalar için tek satır ipucu görünür; akış değişmez. Silme P0-1
+  semantiğindedir: kalıcı silme yoktur, dosya diskte kalır. Kütüphane video/ses
+  süresini gösterir (ffprobe bir kez ölçer, `items.duration_ms` önbelleği).
+  Aynı içerik eşzamanlı yüklenirse tek arşiv kaydı oluşur (`phone_uploads` +
+  transaction). Trafik düz HTTP'dir; **karar verildi:** HTTP'de kalınır,
+  PWA/HTTPS bilinçli olarak kapsam dışıdır (uzaktan erişim/PWA gelecekte
+  ihtiyaç olursa önce Tailscale Serve değerlendirilir). WebSocket yok; durum
+  polling ile tazelenir; Gelen rozeti de bu yoklamayla canlıdır (push yok).
   Ayrıntı: `jointvault/dev/phone-access.md`.
 - **Asistan kontrolü:** akan yanıt `Durdur` ile kesilir; o ana kadarki metin referanslarıyla mesaj
   olarak kalır (boşsa mesaj yazılmaz). `Yeniden üret` son asistan yanıtını silip son kullanıcı

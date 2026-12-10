@@ -49,6 +49,13 @@ export interface PhoneDevice {
   lastSeenAt: number | null;
 }
 
+/** Masaüstü "Telefona gönder" düğmesinin durumu (Gelen kutusu kapısı). */
+export interface PhoneOutboxState {
+  canSend: boolean;
+  /** Pasifse Türkçe neden; gönderilebiliyorsa null. */
+  reason: string | null;
+}
+
 /** Her zaman görünür uyarı (v1'de TLS yok). */
 export const PHONE_WARNING = 'Düz HTTP; güvenilmeyen ağlarda kullanmayın.';
 

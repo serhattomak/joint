@@ -77,6 +77,8 @@ pub fn run() {
       phone::phone_access_devices,
       phone::phone_access_rename_device,
       phone::phone_access_revoke,
+      phone::phone_outbox_state,
+      phone::phone_outbox_send,
       settings::get_download_dir,
       tray::show_main_window,
       update::check_latest_release,

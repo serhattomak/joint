@@ -80,6 +80,14 @@ CREATE TABLE IF NOT EXISTS phone_uploads (
   item_id TEXT NOT NULL
 );
 
+-- PC → telefon Gelen kutusu: kayıt bilgisi items'tan okunur; burada yalnız
+-- bekleyen gönderim yaşar. Göç 18 mevcut arşivlere bu tabloyu ekler.
+CREATE TABLE IF NOT EXISTS phone_outbox (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
 -- Akıllı koleksiyon: arşivde yürürlükteki filtre + sıralamanın adlandırılmış
 -- kaydı. filter_json sürümlüdür (v1); bozuk kayıt okunamaz sayılır, uygulama
 -- düşmez. Göç 16 mevcut arşivlere bu tabloyu ekler.

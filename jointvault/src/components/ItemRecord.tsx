@@ -13,6 +13,7 @@ import {
   Play,
   RotateCcw,
   Scissors,
+  Smartphone,
   Sparkles,
   Star,
   Trash2,
@@ -83,6 +84,7 @@ import { useNotice } from '@/components/ui/notice';
 import { missingComponentText, parseMissingComponent } from '@/lib/components';
 import { recordDirty } from '@/lib/record-dirty';
 import { describeError } from '@/lib/errors';
+import type { PhoneOutboxState } from '@/lib/phone-access';
 
 interface ItemRecordProps {
   item: Item;
@@ -164,6 +166,8 @@ export function ItemRecord({
   // Canlı indirme durumu ve yerel dosya takibi
   const [downloadStatus, setDownloadStatus] = useState<Item['download_status']>(item.download_status);
   const [localPath, setLocalPath] = useState<string | null>(item.local_path ?? null);
+  const [phoneOutbox, setPhoneOutbox] = useState<PhoneOutboxState | null>(null);
+  const [phoneSending, setPhoneSending] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<number>(0);
   const [downloadSpeed, setDownloadSpeed] = useState<string | null>(null);
   const [downloadEta, setDownloadEta] = useState<string | null>(null);
@@ -185,6 +189,7 @@ export function ItemRecord({
     setDownloadSpeed(null);
     setDownloadEta(null);
     setDownloadError(item.download_error ?? null);
+    setPhoneOutbox(null);
     setEmbeddedPaused(false);
     embeddedTimeRef.current = 0;
     setError(null);
@@ -216,6 +221,24 @@ export function ItemRecord({
       });
     void getAiStatus().then((s) => setAiEnabled(isAiEnabled(s))).catch(() => setAiEnabled(false));
   }, [item, initialTab]);
+
+  // Telefona gönder: erişim + yerel dosya kapısı kayıt açılınca bir kez sorulur.
+  useEffect(() => {
+    if (downloadStatus !== 'done' || !localPath) {
+      return;
+    }
+    let alive = true;
+    void invoke<PhoneOutboxState>('phone_outbox_state', { itemId: item.id })
+      .then((state) => {
+        if (alive) setPhoneOutbox(state);
+      })
+      .catch(() => {
+        if (alive) setPhoneOutbox({ canSend: false, reason: 'Telefon durumu okunamadı.' });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [item.id, localPath, downloadStatus]);
 
   // Arka planda indirme olaylarını dinle — kaydı kapatmadan video anında hazır olsun
   useDownloadProgress(
@@ -277,6 +300,24 @@ export function ItemRecord({
     setDownloadProgress(0);
     setDownloadError(null);
     void resumeDownload(item.id, item.url).then(() => onChanged());
+  };
+
+  /** PC → telefon Gelen kutusu; kapı Rust tarafında yeniden doğrulanır. */
+  const sendToPhone = async (): Promise<void> => {
+    setPhoneSending(true);
+    try {
+      await invoke('phone_outbox_send', { itemId: item.id });
+      notice.push({ text: "Telefona gönderildi. Telefonda Gelen'de görünecek." });
+      try {
+        setPhoneOutbox(await invoke<PhoneOutboxState>('phone_outbox_state', { itemId: item.id }));
+      } catch {
+        /* gönderim başarılı; durum tazelemesi başarısızsa düğme durumu eski kalır */
+      }
+    } catch (e) {
+      notice.push({ text: describeError(e), tone: 'error' });
+    } finally {
+      setPhoneSending(false);
+    }
   };
 
   const handleScrape = async () => {
@@ -1104,7 +1145,23 @@ export function ItemRecord({
                               <Scissors className="size-3.5" />
                               Dönüştür
                             </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void sendToPhone()}
+                              disabled={!phoneOutbox?.canSend || phoneSending}
+                              className="gap-1.5 text-xs"
+                              title={phoneOutbox?.reason ?? 'Telefona gönder'}
+                            >
+                              <Smartphone className="size-3.5" />
+                              {phoneSending ? 'Gönderiliyor…' : 'Telefona gönder'}
+                            </Button>
                           </div>
+                          {phoneOutbox && !phoneOutbox.canSend && phoneOutbox.reason && (
+                            <p className="text-3xs leading-relaxed text-muted-foreground">
+                              {phoneOutbox.reason}
+                            </p>
+                          )}
                         </div>
                       ) : downloadStatus === 'active' || downloadStatus === 'queued' ? (
                         <div className="flex flex-col gap-2 rounded-lg border border-primary/20 bg-primary/5 p-3">

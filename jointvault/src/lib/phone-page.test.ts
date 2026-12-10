@@ -17,4 +17,19 @@ describe('telefon sayfası indirme sözleşmesi', () => {
   it('detay indirme bağlantısı downloadUrl ile kurulur', () => {
     expect(html).toMatch(/dl\.href = withToken\(d\.downloadUrl\)/);
   });
+
+  it('dört sekmeyi ve Kütüphane Arşiv/Klasör segmentini taşır', () => {
+    expect(html).toContain('id="tabInboxBtn"');
+    expect(html).toContain('id="libraryModes"');
+    expect(html).toContain('id="libArchiveBtn"');
+    expect(html).toContain('>Klasör</button>');
+    expect(html).toContain('id="panelInbox"');
+  });
+
+  it('iOS ipucunu yalnız iPhone/iPad UA eşleşmesinde çizer', () => {
+    expect(html).toMatch(/const IS_IOS = \/iPhone\|iPad\/i\.test/);
+    expect(html).toContain("Fotoğraflar'a: görsele uzun bas → Fotoğraflara Ekle.");
+    expect(html).toContain("Fotoğraflar'a: oynat → paylaş → Videoyu Kaydet. İndir → Dosyalar.");
+    expect(html).toContain('Dosyalar → İndirilenler.');
+  });
 });

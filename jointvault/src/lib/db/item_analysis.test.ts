@@ -11,8 +11,9 @@ describe('migration 6 — item_analysis', () => {
     // 11 (indirme kaynağı / telefon erişimi), 12 (kayıt kaynağı),
     // 13 (yumuşak silme), 14 (telefon süre önbelleği),
     // 15 (telefon içerik tekilleştirme), 16 (koleksiyon meta + akıllı
-    // koleksiyon) ve 17 (medya iş geçmişi) sonradan eklendi.
-    expect(pending.map((m) => m.version)).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+    // koleksiyon), 17 (medya iş geçmişi) ve 18 (telefon Gelen kutusu)
+    // sonradan eklendi.
+    expect(pending.map((m) => m.version)).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
     expect(v6!.statements.join('\n')).toContain('CREATE TABLE IF NOT EXISTS item_analysis');
     // Faz 2 alanı Faz 1'de rezerve:
     expect(v6!.statements.join('\n')).toContain('visual_notes_json');

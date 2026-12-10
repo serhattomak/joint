@@ -341,7 +341,7 @@ describe('runMigrations — göç 13 (yumuşak silme)', () => {
     const result = await runMigrations(sqliteExecutor(db));
 
     // Assert: göç 13 ve sonrası uygulanmış; kolon ve indeks gelmiş; satır duruyor.
-    expect(result.applied).toEqual([13, 14, 15, 16, 17]);
+    expect(result.applied).toEqual([13, 14, 15, 16, 17, 18]);
     expect(itemColumns(db)).toContain('deleted_at');
     const indexes = db
       .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_items_deleted_at'")
@@ -508,7 +508,7 @@ describe('runMigrations — göç 16 (koleksiyon meta + akıllı koleksiyon)', (
     const result = await runMigrations(sqliteExecutor(db));
 
     // Assert
-    expect(result.applied).toEqual([16, 17]);
+    expect(result.applied).toEqual([16, 17, 18]);
     const columns = db
       .prepare("SELECT name FROM pragma_table_info('collections')")
       .all()

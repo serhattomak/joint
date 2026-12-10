@@ -373,11 +373,27 @@ Telefon sayfası ayrı servis edilen gömülü tek HTML'dir (`jointvault/src-tau
 React kabuğu, Tailwind build'i veya ayrı asset hattı yoktur. Renkler `jointvault/src/index.css`
 `@theme` token'larının yerel CSS karşılığıdır; yeni bir görsel dil kurmaz.
 
-- **Üç sekme:** Gönder · Kütüphane · Transferler. 360px'ten itibaren mobil öncelikli; dokunma
-  hedefleri ≥44px; sistem teması; `prefers-reduced-motion` hareketi sadeleştirir.
-- **Kütüphane:** kapak ızgarası + başlık + tür/süre/boyut; favori `★` ile işaretlenir. Detay tam
-  ekran katmandır: oynatıcı/görsel, meta, **Telefona indir** (doğrudan `attachment` akışı; dosya
-  belleğe alınmaz, blob yok), favori, etiket çipleri + ekleme ve iki adımlı **Çöpe taşı**.
+- **Dört sekme:** Gönder · Kütüphane · Transferler · Gelen. 360px'ten itibaren mobil öncelikli;
+  dokunma hedefleri ≥44px; sistem teması; `prefers-reduced-motion` hareketi sadeleştirir.
+- **Kütüphane:** üstte **Arşiv · Klasör** segmenti. Arşiv kapak ızgarası + başlık + tür/süre/boyut;
+  favori `★` ile işaretlenir. Detay tam ekran katmandır: oynatıcı/görsel, meta, **Telefona indir**
+  (doğrudan `attachment` akışı; dosya belleğe alınmaz, blob yok), favori, etiket çipleri + ekleme
+  ve iki adımlı **Çöpe taşı**.
+- **Klasör:** indirme klasörünün canlı listesidir; **salt okunur** (silme/adlandırma/yükleme yok,
+  DB'ye yazmaz, arşiv kaydı açmaz). Breadcrumb + Yukarı ile alt klasörler gezilir; arama isimde
+  Türkçe katlamalıdır; tür ikonu ve boyut taşır; sayfalanır. Gizli girdiler, yardımcı/yarım
+  dosyalar (`.part`, `.jv-part`, `.meta`, `.ytdl` vb.) ve symlink çizilmez. Dosyaya dokununca
+  detay: görsel/video/ses için mevcut oynatıcı/görüntüleyici dili, diğerinde ad/boyut; her türde
+  **Telefona indir**. Aynı dosya Arşiv'de de görünebilir — biri kayıt, diğeri dosyadır.
+- **Gelen:** PC'de kayıt detayındaki **Telefona gönder** eyleminin kutusudur; dördüncü sekme
+  bekleyen sayısını rozetle taşır. Satırda başlık, tür, boyut; **İndir** ve **Kaldır**; satıra
+  dokununca kayıt detayı açılır. Rozet sayfa açıkken 3 sn yoklamayla canlıdır, kapalıyken sonraki
+  açılışta görünür; push/WebSocket yoktur. Silinen kayıt Gelen'de görünmez; dosya diskte yoksa
+  satır bunu dürüstçe söyler ve indirme hata verir.
+- **iOS indirme ipucu:** yalnız iPhone/iPad `userAgent`'ında, Kütüphane ve Klasör dosya detayında
+  tek mikro satır: görselde "Fotoğraflar'a: görsele uzun bas → Fotoğraflara Ekle.", videoda
+  "Fotoğraflar'a: oynat → paylaş → Videoyu Kaydet. İndir → Dosyalar.", diğerinde
+  "Dosyalar → İndirilenler." Akış değişmez (attachment + Range); Android/masaüstünde çizilmez.
 - **Silme P0-1 semantiği:** kayıt çöpe taşınır (`deleted_at`), kalıcı silme yoktur; dosya diskte
   kalır. Onay iki dokunuştur; `alert`/`confirm` kullanılmaz.
 - **Durum dili:** boş, hata ve çevrimdışı durumları tek satır Türkçedir; renk tek başına anlam
