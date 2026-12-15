@@ -56,3 +56,13 @@ export const RETRY_OPTIONS: SelectOption[] = [0, 1, 2, 3, 5].map((n) => ({
   value: String(n),
   label: n === 0 ? 'Kapalı' : `${n} deneme`,
 }));
+
+export const COOKIE_BROWSER_OPTIONS: SelectOption[] = [
+  { value: '', label: 'Kapalı' },
+  { value: 'chrome', label: 'Chrome' },
+  { value: 'edge', label: 'Edge' },
+  { value: 'firefox', label: 'Firefox' },
+  { value: 'brave', label: 'Brave' },
+  { value: 'opera', label: 'Opera' },
+  { value: 'vivaldi', label: 'Vivaldi' },
+];

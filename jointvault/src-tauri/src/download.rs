@@ -153,6 +153,100 @@ fn push_capped(buf: &mut String, chunk: &str) {
     }
 }
 
+/// yt-dlp'ye `--cookies-from-browser` olarak verilebilecek tarayıcılar.
+/// Argüman enjeksiyonuna karşı yalnızca bu liste kabul edilir.
+const COOKIE_BROWSERS: &[&str] = &["chrome", "edge", "firefox", "brave", "opera", "vivaldi"];
+
+/// Tarayıcı adını küçük harfe çevirir; izinli değilse `None`.
+pub(crate) fn normalize_cookie_browser(raw: &str) -> Option<String> {
+    let value = raw.trim().to_ascii_lowercase();
+    if COOKIE_BROWSERS.contains(&value.as_str()) {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+/// Çerez argümanlarını öncelik sırasıyla çözer: cookies.txt → payload →
+/// ayarlardaki tarayıcı. Saf çekirdek; dosya varlığı ve ayar okuma çağıranın işi.
+fn resolve_cookie_args(
+    cookie_file: Option<&std::path::Path>,
+    payload_browser: Option<&str>,
+    setting_browser: Option<&str>,
+) -> Vec<String> {
+    if let Some(path) = cookie_file {
+        return vec![
+            "--cookies".to_string(),
+            path.to_string_lossy().to_string(),
+        ];
+    }
+    if let Some(browser) = payload_browser.and_then(normalize_cookie_browser) {
+        return vec!["--cookies-from-browser".to_string(), browser];
+    }
+    if let Some(browser) = setting_browser.and_then(normalize_cookie_browser) {
+        return vec!["--cookies-from-browser".to_string(), browser];
+    }
+    Vec::new()
+}
+
+fn cookie_args_for(app: &AppHandle, payload: Option<&serde_json::Value>) -> Vec<String> {
+    let cookie_file = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .map(|d| d.join("cookies.txt"))
+        .filter(|p| p.exists());
+    let payload_browser = payload
+        .and_then(|p| p.get("cookies_from_browser"))
+        .and_then(|v| v.as_str());
+    let setting_browser = crate::settings::download_settings(app).cookie_browser;
+    resolve_cookie_args(cookie_file.as_deref(), payload_browser, Some(&setting_browser))
+}
+
+/// İndirme çıktı şablonu: aynı videonun farklı çözünürlük/kodek/format
+/// seçimleri aynı dosya adına düşmesin. Çağrı başına deterministik olduğu için
+/// aynı varyantın tekrarı ve `--continue` aynı dosyayı sürer.
+fn download_output_template(target_dir: &std::path::Path, kind: &str) -> String {
+    // Forward slashes: yt-dlp output templates treat backslash as escape.
+    let dir = target_dir.to_string_lossy().replace('\\', "/");
+    if kind == "audio" {
+        format!("{dir}/%(title).100s [%(id)s] [%(format_id)s].%(ext)s")
+    } else {
+        format!("{dir}/%(title).100s [%(id)s] [%(height)sp %(format_id)s].%(ext)s")
+    }
+}
+
+/// yt-dlp stderr/son hata metnini kullanıcıya okunabilir Türkçe mesaja çevirir.
+/// Tanınmayan metin ve bileşen eksikliği sinyalleri olduğu gibi döner.
+fn map_yt_dlp_error(raw: &str) -> String {
+    if raw.contains("BILESEN_EKSIK:") {
+        return raw.to_string();
+    }
+    let lower = raw.to_lowercase();
+    let has_any = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
+
+    if has_any(&[
+        "could not copy",
+        "cookie database",
+        "database locked",
+        "winerror 32",
+    ]) {
+        return "Tarayıcının çerez veritabanı kullanımda olduğu için okunamadı. Eklentideki Çerezleri Aktar veya cookies.txt yükleme yolunu kullanabilirsin.".to_string();
+    }
+    if has_any(&[
+        "confirm your age",
+        "age-restricted",
+        "age restricted",
+        "inappropriate for some users",
+    ]) {
+        return "Bu video yaş doğrulaması istiyor. YouTube oturumu olmadan yalnızca sınırlı kalite (ör. 720p) sunulur. Ayarlar → İndirmeler bölümünden tarayıcı çerezlerini seç ya da eklentideki Çerezleri Aktar ile cookies.txt aktar.".to_string();
+    }
+    if has_any(&["confirm you are not a bot", "not a bot"]) {
+        return "YouTube bu isteği bot doğrulamasıyla engelledi. YouTube oturumu olmadan yalnızca sınırlı kalite (ör. 720p) sunulur. Ayarlar → İndirmeler bölümünden tarayıcı çerezlerini seç ya da eklentideki Çerezleri Aktar ile cookies.txt aktar.".to_string();
+    }
+    raw.to_string()
+}
+
 fn emit_progress(app: &AppHandle, item_id: &str, percent: f64, speed: Option<String>, eta: Option<String>) {
     let _ = app.emit(
         "download-progress",
@@ -239,11 +333,7 @@ pub async fn download_media(app: AppHandle, payload: serde_json::Value) -> Resul
         }
         None => dir.clone(),
     };
-    // Forward slashes: yt-dlp output templates treat backslash as escape.
-    let template = format!(
-        "{}/%(title).100s [%(id)s].%(ext)s",
-        target_dir.to_string_lossy().replace('\\', "/")
-    );
+    let template = download_output_template(&target_dir, &kind);
 
     // Kuyruğa giriş: süreç henüz yok. Duraklat bu pencereyi de kapsar.
     insert_key(&MEDIA_PENDING, &item_id, ());
@@ -270,19 +360,7 @@ pub async fn download_media(app: AppHandle, payload: serde_json::Value) -> Resul
         "-o".to_string(),
         template,
     ];
-    let cookies_txt = app.path().app_data_dir().ok().map(|d| d.join("cookies.txt")).filter(|p| p.exists());
-    if let Some(cookie_file) = cookies_txt {
-        args.push("--cookies".to_string());
-        args.push(cookie_file.to_string_lossy().to_string());
-    } else if let Some(browser) = payload
-        .get("cookies_from_browser")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        args.push("--cookies-from-browser".to_string());
-        args.push(browser.to_string());
-    }
+    args.extend(cookie_args_for(&app, Some(&payload)));
     if kind == "video" {
         args.push("--merge-output-format".to_string());
         args.push("mp4".to_string());
@@ -379,7 +457,7 @@ async fn collect_sidecar_events(
                         None => format!("yt-dlp terminated (signal {:?})", payload.signal),
                     };
                 }
-                return Err(last_err);
+                return Err(map_yt_dlp_error(&last_err));
             }
             _ => {}
         }
@@ -409,7 +487,7 @@ pub(crate) async fn fetch_captions(
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // `--convert-subs srt` ffmpeg ister; yt-dlp düz adlı `ffmpeg.exe` arar.
     let tools = ensure_ffmpeg_tools(app, &dir)?;
-    let args: Vec<String> = vec![
+    let mut args: Vec<String> = vec![
         "--skip-download".to_string(),
         "--write-subs".to_string(),
         "--write-auto-subs".to_string(),
@@ -424,9 +502,10 @@ pub(crate) async fn fetch_captions(
         dir.to_string_lossy().replace('\\', "/"),
         "-o".to_string(),
         "%(title).100s [%(id)s].%(ext)s".to_string(),
-        "--".to_string(),
-        url.to_string(),
     ];
+    args.extend(cookie_args_for(app, None));
+    args.push("--".to_string());
+    args.push(url.to_string());
     let (mut rx, _child) = app
         .shell()
         .command(yt_dlp.to_string_lossy().to_string())
@@ -461,7 +540,7 @@ pub(crate) async fn fetch_captions(
     } else if last_err.trim().is_empty() {
         Err("yt-dlp altyazı indirmesi başarısız".to_string())
     } else {
-        Err(last_err)
+        Err(map_yt_dlp_error(&last_err))
     }
 }
 
@@ -523,11 +602,19 @@ pub async fn list_formats(app: AppHandle, payload: serde_json::Value) -> Result<
         .ok_or("missing required key url")?
         .to_string();
     validate_media_url(&url)?;
+    let mut args: Vec<String> = vec![
+        "-J".to_string(),
+        "--no-playlist".to_string(),
+        "--no-warnings".to_string(),
+    ];
+    args.extend(cookie_args_for(&app, Some(&payload)));
+    // `--`: bundan sonrası konum argümanı — URL asla seçenek sayılmaz.
+    args.push("--".to_string());
+    args.push(url);
     let (mut rx, _child) = app
         .shell()
         .command(yt_dlp.to_string_lossy().to_string())
-        // `--`: bundan sonrası konum argümanı — URL asla seçenek sayılmaz.
-        .args(["-J", "--no-playlist", "--no-warnings", "--", &url])
+        .args(args)
         .spawn()
         .map_err(|e| e.to_string())?;
     let mut out = String::new();
@@ -536,14 +623,15 @@ pub async fn list_formats(app: AppHandle, payload: serde_json::Value) -> Result<
         match event {
             CommandEvent::Stdout(line) => out.push_str(&String::from_utf8_lossy(&line)),
             CommandEvent::Stderr(line) => push_capped(&mut err, &String::from_utf8_lossy(&line)),
-            CommandEvent::Error(e) => return Err(e),
+            CommandEvent::Error(e) => return Err(map_yt_dlp_error(&e)),
             CommandEvent::Terminated(p) => {
                 if p.code != Some(0) {
-                    return Err(if err.trim().is_empty() {
+                    let raw = if err.trim().is_empty() {
                         "yt-dlp format okuması başarısız".to_string()
                     } else {
                         err
-                    });
+                    };
+                    return Err(map_yt_dlp_error(&raw));
                 }
             }
             _ => {}
@@ -579,9 +667,153 @@ pub async fn list_formats(app: AppHandle, payload: serde_json::Value) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::{insert_key, remove_key};
+    use super::{
+        download_output_template, insert_key, map_yt_dlp_error, remove_key, resolve_cookie_args,
+    };
     use std::collections::HashMap;
+    use std::path::Path;
     use std::sync::Mutex;
+
+    #[test]
+    fn download_output_template_video_includes_height_and_format_id() {
+        let template = download_output_template(Path::new("C:/dl/Video"), "video");
+        assert_eq!(
+            template,
+            "C:/dl/Video/%(title).100s [%(id)s] [%(height)sp %(format_id)s].%(ext)s"
+        );
+        assert!(template.contains("%(height)s"));
+        assert!(template.contains("%(format_id)s"));
+    }
+
+    #[test]
+    fn download_output_template_audio_includes_format_id() {
+        let template = download_output_template(Path::new("C:/dl/Ses"), "audio");
+        assert_eq!(
+            template,
+            "C:/dl/Ses/%(title).100s [%(id)s] [%(format_id)s].%(ext)s"
+        );
+        assert!(!template.contains("%(height)s"));
+        assert!(template.contains("%(format_id)s"));
+    }
+
+    #[test]
+    fn download_output_template_keeps_target_dir_and_separates_variants() {
+        let video = download_output_template(Path::new(r"C:\dl"), "video");
+        assert!(video.starts_with("C:/dl/"));
+        let render = |height: &str, format_id: &str| {
+            video
+                .replace("%(title).100s", "Baslik")
+                .replace("%(id)s", "dQw4w9WgXcQ")
+                .replace("%(height)s", height)
+                .replace("%(format_id)s", format_id)
+                .replace("%(ext)s", "mp4")
+        };
+        assert_ne!(render("720", "137+251"), render("1080", "248+251"));
+        assert_ne!(render("720", "137+251"), render("720", "248+251"));
+
+        let audio = download_output_template(Path::new(r"C:\dl"), "audio");
+        assert!(audio.starts_with("C:/dl/"));
+        let render_audio = |format_id: &str| {
+            audio
+                .replace("%(title).100s", "Baslik")
+                .replace("%(id)s", "dQw4w9WgXcQ")
+                .replace("%(format_id)s", format_id)
+                .replace("%(ext)s", "m4a")
+        };
+        assert_ne!(render_audio("140"), render_audio("251"));
+        assert_eq!(
+            download_output_template(Path::new(r"C:\dl"), "video"),
+            video,
+            "şablon çağrı başına deterministik olmalı (--continue aynı dosyayı sürer)"
+        );
+    }
+
+    #[test]
+    fn resolve_cookie_args_prefers_cookies_txt_over_payload_and_setting() {
+        let args = resolve_cookie_args(
+            Some(Path::new("C:/data/cookies.txt")),
+            Some("chrome"),
+            Some("firefox"),
+        );
+        assert_eq!(
+            args,
+            vec![
+                "--cookies".to_string(),
+                "C:/data/cookies.txt".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn resolve_cookie_args_uses_payload_browser_before_setting() {
+        let args = resolve_cookie_args(None, Some(" Edge "), Some("firefox"));
+        assert_eq!(
+            args,
+            vec!["--cookies-from-browser".to_string(), "edge".to_string()]
+        );
+    }
+
+    #[test]
+    fn resolve_cookie_args_falls_back_to_setting_browser() {
+        let args = resolve_cookie_args(None, None, Some("Firefox"));
+        assert_eq!(
+            args,
+            vec!["--cookies-from-browser".to_string(), "firefox".to_string()]
+        );
+    }
+
+    #[test]
+    fn resolve_cookie_args_rejects_invalid_or_injected_browser() {
+        assert!(resolve_cookie_args(None, Some("chrome --exec calc"), None).is_empty());
+        assert!(resolve_cookie_args(None, Some("   "), None).is_empty());
+        assert!(resolve_cookie_args(None, None, Some("safari")).is_empty());
+        // Geçersiz payload değeri ayardaki geçerli tarayıcıya düşer.
+        let args = resolve_cookie_args(None, Some("bilinmeyen"), Some("brave"));
+        assert_eq!(
+            args,
+            vec!["--cookies-from-browser".to_string(), "brave".to_string()]
+        );
+    }
+
+    #[test]
+    fn map_yt_dlp_error_maps_age_gate_in_turkish() {
+        let mapped = map_yt_dlp_error("ERROR: Sign in to confirm your age. This video may be inappropriate for some users.");
+        assert_eq!(
+            mapped,
+            "Bu video yaş doğrulaması istiyor. YouTube oturumu olmadan yalnızca sınırlı kalite (ör. 720p) sunulur. Ayarlar → İndirmeler bölümünden tarayıcı çerezlerini seç ya da eklentideki Çerezleri Aktar ile cookies.txt aktar."
+        );
+        assert!(map_yt_dlp_error("Age-Restricted video").contains("yaş doğrulaması"));
+        assert!(map_yt_dlp_error("age restricted content").contains("yaş doğrulaması"));
+    }
+
+    #[test]
+    fn map_yt_dlp_error_maps_bot_check() {
+        let mapped = map_yt_dlp_error("Sign in to confirm you're not a bot");
+        assert!(mapped.contains("bot doğrulaması"));
+        assert!(mapped.contains("Çerezleri Aktar"));
+        assert!(map_yt_dlp_error("Confirm you are not a bot").contains("bot doğrulaması"));
+        assert!(map_yt_dlp_error("not a bot").contains("Çerezleri Aktar"));
+    }
+
+    #[test]
+    fn map_yt_dlp_error_maps_cookie_database_lock() {
+        let expected = "Tarayıcının çerez veritabanı kullanımda olduğu için okunamadı. Eklentideki Çerezleri Aktar veya cookies.txt yükleme yolunu kullanabilirsin.";
+        assert_eq!(
+            map_yt_dlp_error("ERROR: Could not copy Chrome cookie database (WinError 32)"),
+            expected
+        );
+        assert_eq!(map_yt_dlp_error("cookie database is locked"), expected);
+        assert_eq!(map_yt_dlp_error("database locked"), expected);
+    }
+
+    #[test]
+    fn map_yt_dlp_error_preserves_unrelated_and_missing_component_errors() {
+        assert_eq!(map_yt_dlp_error("HTTP Error 404: Not Found"), "HTTP Error 404: Not Found");
+        assert_eq!(
+            map_yt_dlp_error("BILESEN_EKSIK:yt-dlp"),
+            "BILESEN_EKSIK:yt-dlp"
+        );
+    }
 
     /*
      * Registry'nin saf çekirdeği: `CommandChild` gerçek süreç olmadan

@@ -53,6 +53,8 @@ export interface DownloadSettings {
   raise_on_capture: boolean;
   /** Format seçildikten sonra format ekranı kendiliğinden kapansın mı. */
   close_format_after_pick: boolean;
+  /** yt-dlp'nin çerez aldığı tarayıcı (`''` = kapalı). */
+  cookie_browser: string;
 }
 
 export const DEFAULT_DOWNLOAD_SETTINGS: DownloadSettings = {
@@ -64,6 +66,7 @@ export const DEFAULT_DOWNLOAD_SETTINGS: DownloadSettings = {
   retry_count: 2,
   raise_on_capture: true,
   close_format_after_pick: false,
+  cookie_browser: '',
 };
 
 export async function probeUrl(url: string, headers?: RequestHeaders): Promise<ProbeResult> {

@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { DownloadJob } from '@/lib/db/client';
 import type { Item } from '@/lib/db/types';
-import { CATEGORY_FOLDER, destinationPath, isPausedError, pauseTargets, sortTransfers } from './downloads';
+import {
+  CATEGORY_FOLDER,
+  destinationPath,
+  isCookieAuthError,
+  isPausedError,
+  pauseTargets,
+  sortTransfers,
+} from './downloads';
 
 describe('destinationPath (kategori klasörleri)', () => {
   it('açıkken dosyayı türüne göre alt klasöre koyar', () => {
@@ -69,5 +76,33 @@ describe('isPausedError', () => {
     expect(isPausedError('IPTAL:duraklatildi')).toBe(true);
     expect(isPausedError('yt-dlp exited with code 1')).toBe(false);
     expect(isPausedError(new Error('IPTAL:duraklatildi'))).toBe(false);
+  });
+});
+
+describe('isCookieAuthError', () => {
+  it('backend Türkçe mesajlarını tanır', () => {
+    expect(
+      isCookieAuthError(
+        'Bu video yaş doğrulaması istiyor. YouTube oturumu olmadan yalnızca sınırlı kalite (ör. 720p) sunulur.',
+      ),
+    ).toBe(true);
+    expect(
+      isCookieAuthError(
+        'Tarayıcının çerez veritabanı kullanımda olduğu için okunamadı. Eklentideki Çerezleri Aktar veya cookies.txt yükleme yolunu kullanabilirsin.',
+      ),
+    ).toBe(true);
+  });
+
+  it('ham yt-dlp yaş, bot ve çerez kilidi hatalarını tanır', () => {
+    expect(isCookieAuthError('ERROR: Sign in to confirm your age')).toBe(true);
+    expect(isCookieAuthError('Video is age-restricted')).toBe(true);
+    expect(isCookieAuthError("Sign in to confirm you're not a bot")).toBe(true);
+    expect(isCookieAuthError('Could not copy Chrome cookie database')).toBe(true);
+    expect(isCookieAuthError('winerror 32')).toBe(true);
+  });
+
+  it('ilgisiz hataları tanımaz', () => {
+    expect(isCookieAuthError('HTTP Error 404: Not Found')).toBe(false);
+    expect(isCookieAuthError('yt-dlp exited with code 1')).toBe(false);
   });
 });

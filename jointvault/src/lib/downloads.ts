@@ -239,6 +239,33 @@ export async function listFormats(url: string): Promise<RemoteFormat[]> {
   return invoke<RemoteFormat[]>('list_formats', { payload: { url } });
 }
 
+/**
+ * Yaş doğrulaması, oturum ya da tarayıcı çerezi kaynaklı yt-dlp hatasını
+ * tanır: backend'in Türkçe mesajı da ham İngilizce stderr de yakalanır.
+ */
+export function isCookieAuthError(error: string): boolean {
+  const text = error.toLowerCase();
+  const keys = [
+    'yaş doğrulama',
+    'bot doğrulama',
+    'çerez veritabanı',
+    'çerezleri aktar',
+    'cookies.txt',
+    'confirm your age',
+    'age-restricted',
+    'age restricted',
+    'inappropriate for some users',
+    'confirm you are not a bot',
+    'not a bot',
+    'could not copy',
+    'cookie database',
+    'database locked',
+    'winerror 32',
+    'sign in to confirm',
+  ];
+  return keys.some((key) => text.includes(key));
+}
+
 export function formatBytes(n: number | null): string {
   if (n == null) return '?';
   if (n < 1024) return `${n} B`;

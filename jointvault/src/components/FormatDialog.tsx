@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -8,7 +8,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { formatBytes, listFormats, startDownload, type RemoteFormat } from '@/lib/downloads';
+import {
+  formatBytes,
+  isCookieAuthError,
+  listFormats,
+  startDownload,
+  type RemoteFormat,
+} from '@/lib/downloads';
+import { uploadCookies } from '@/lib/sync';
 import { getDownloadSettings } from '@/lib/turbo_download';
 
 export interface FormatTarget {
@@ -29,6 +36,14 @@ function fmtLabel(f: RemoteFormat): string {
   return `${h} · ${f.ext} · ${size}`;
 }
 
+const COOKIE_AUTH_HELP =
+  'Bu video yaş doğrulaması veya oturum istiyor. YouTube oturumu olmadan yalnızca sınırlı kalite (ör. 720p) sunulur. Ayarlar → İndirmeler bölümünden tarayıcı çerezlerini seç ya da cookies.txt yükle.';
+
+/** Backend zaten Türkçe açıklama döndürdüyse onu tekrar yazma. */
+function isBackendAuthMessage(message: string): boolean {
+  return /yaş doğrulama|bot doğrulama|çerez veritabanı/i.test(message);
+}
+
 // Linkin GERÇEK seçenekleri: yt-dlp -J çıktısı satır satır sunulur.
 export function FormatDialog({ target, onClose, onDone }: FormatDialogProps) {
   const [formats, setFormats] = useState<RemoteFormat[] | null>(null);
@@ -37,21 +52,51 @@ export function FormatDialog({ target, onClose, onDone }: FormatDialogProps) {
   const [started, setStarted] = useState<string | null>(null);
   /** Ayarlar: kapalıyken ekran açık kalır ve elle kapatılır (varsayılan kapalı). */
   const [autoClose, setAutoClose] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [cookieBusy, setCookieBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (!target) return;
+  const loadFormats = useCallback((url: string): void => {
     setFormats(null);
     setError(null);
-    setStarted(null);
-    void listFormats(target.url)
+    void listFormats(url)
       .then(setFormats)
       .catch((e: unknown) =>
         setError(typeof e === 'string' ? e : e instanceof Error ? e.message : 'Formatlar okunamadı.'),
       );
+  }, []);
+
+  useEffect(() => {
+    if (!target) return;
+    setStarted(null);
+    setUploadError(null);
+    setCookieBusy(false);
+    loadFormats(target.url);
     void getDownloadSettings()
       .then((s) => setAutoClose(s.close_format_after_pick))
       .catch(() => setAutoClose(false));
-  }, [target]);
+  }, [target, loadFormats]);
+
+  const handleCookieFile = async (e: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !target) return;
+    const url = target.url;
+    setUploadError(null);
+    setCookieBusy(true);
+    try {
+      const text = await file.text();
+      await uploadCookies(text);
+      setStarted(null);
+      loadFormats(url);
+    } catch (err: unknown) {
+      const message =
+        typeof err === 'string' ? err : err instanceof Error ? err.message : 'bilinmeyen hata';
+      setUploadError(`cookies.txt yüklenemedi: ${message}`);
+    } finally {
+      setCookieBusy(false);
+    }
+  };
 
   /**
    * İndirmeyi **beklemeden** başlatır: `startDownload` yt-dlp bitene kadar
@@ -78,18 +123,52 @@ export function FormatDialog({ target, onClose, onDone }: FormatDialogProps) {
           </DialogDescription>
         </DialogHeader>
         {formats === null && !error && <p className="text-sm text-muted-foreground">Formatlar okunuyor…</p>}
-        {error && (
-          <div className="flex flex-col gap-2">
-            <p className="text-sm text-destructive">{error}</p>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => start('video', undefined, 'Preset (720p)')}
-            >
-              Preset ile devam (720p)
-            </Button>
-          </div>
-        )}
+        {error &&
+          (isCookieAuthError(error) ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm text-destructive">
+                {isBackendAuthMessage(error) ? error : COOKIE_AUTH_HELP}
+              </p>
+              <p className="text-micro text-muted-foreground">
+                Eklentideki 'Çerezleri Aktar' ile de cookies.txt aktarabilirsin.
+              </p>
+              {uploadError && <p className="text-sm text-destructive">{uploadError}</p>}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".txt"
+                className="hidden"
+                onChange={(e) => void handleCookieFile(e)}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  disabled={cookieBusy}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {cookieBusy ? 'Yükleniyor…' : 'cookies.txt Yükle ve tekrar dene'}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => start('video', undefined, 'Preset (720p)')}
+                >
+                  Preset ile devam (720p)
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm text-destructive">{error}</p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => start('video', undefined, 'Preset (720p)')}
+              >
+                Preset ile devam (720p)
+              </Button>
+            </div>
+          ))}
         {videos.length > 0 && (
           <div className="flex flex-col gap-1">
             <h4 className="text-micro font-medium text-muted-foreground">Video</h4>

@@ -24,6 +24,7 @@ import {
   CLOSE_OPTIONS,
   CONCURRENCY_OPTIONS,
   CONNECTION_OPTIONS,
+  COOKIE_BROWSER_OPTIONS,
   RETRY_OPTIONS,
   SPEED_LIMIT_OPTIONS,
 } from './options';
@@ -131,6 +132,18 @@ export function DownloadsSettingsTab() {
             setQuality(q);
           }}
           options={QUALITY_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+        />
+      </SettingRow>
+      <SettingRow
+        label="Tarayıcı çerezleri"
+        hint="Yaş sınırlı videolar ve yüksek kalite için tarayıcıdaki YouTube oturumu kullanılır. Chrome açıkken çerez veritabanı kilitlenirse eklentideki 'Çerezleri Aktar' veya cookies.txt yükleme kullanılabilir."
+      >
+        <Select
+          label="Tarayıcı çerezleri"
+          className="w-40"
+          value={dlSettings.cookie_browser}
+          onValueChange={(v) => void updateDlSettings({ cookie_browser: v })}
+          options={COOKIE_BROWSER_OPTIONS}
         />
       </SettingRow>
       <SettingRow

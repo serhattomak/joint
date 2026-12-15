@@ -141,6 +141,8 @@ pub struct DownloadSettings {
     /// Format seçildikten sonra format ekranı kendiliğinden kapansın mı.
     /// Kapalıyken ekran açık kalır ve elle kapatılır (varsayılan kapalı).
     pub close_format_after_pick: bool,
+    /// yt-dlp'nin çerez aldığı tarayıcı (`""` = kapalı; izinli liste download.rs).
+    pub cookie_browser: String,
 }
 
 impl Default for DownloadSettings {
@@ -154,6 +156,7 @@ impl Default for DownloadSettings {
             retry_count: 2,
             raise_on_capture: true,
             close_format_after_pick: false,
+            cookie_browser: String::new(),
         }
     }
 }
@@ -170,6 +173,8 @@ fn clamp_download_settings(mut s: DownloadSettings) -> DownloadSettings {
         s.after_complete = "none".to_string();
     }
     s.retry_count = s.retry_count.min(5);
+    s.cookie_browser =
+        crate::download::normalize_cookie_browser(&s.cookie_browser).unwrap_or_default();
     s
 }
 
@@ -286,7 +291,7 @@ pub(crate) fn unique_path_with(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_claimed, DownloadSettings};
+    use super::{clamp_download_settings, is_claimed, DownloadSettings};
 
     /// Ayar dosyasına sonradan alan eklendiğinde **eski dosya hâlâ okunmalı** ve
     /// kullanıcının ayarları sıfırlanmamalı. Kapsayıcıdaki `#[serde(default)]`
@@ -300,6 +305,22 @@ mod tests {
         assert!(parsed.category_folders, "varsayılan true olmalı, type-default false değil");
         assert_eq!(parsed.retry_count, 2, "varsayılan 2 olmalı, 0 değil");
         assert!(parsed.raise_on_capture);
+        assert_eq!(parsed.cookie_browser, "", "yeni alan eski dosyada boş gelmeli");
+    }
+
+    #[test]
+    fn cookie_browser_defaults_empty_and_clamps_to_allowed_list() {
+        assert_eq!(DownloadSettings::default().cookie_browser, "");
+        let normalized = clamp_download_settings(DownloadSettings {
+            cookie_browser: "  Chrome ".to_string(),
+            ..DownloadSettings::default()
+        });
+        assert_eq!(normalized.cookie_browser, "chrome");
+        let rejected = clamp_download_settings(DownloadSettings {
+            cookie_browser: "chrome --exec calc".to_string(),
+            ..DownloadSettings::default()
+        });
+        assert_eq!(rejected.cookie_browser, "");
     }
 
     #[test]
