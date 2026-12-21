@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "2.0.3"
+version = "2.0.4"
 description = "JointVault — kişisel medya arşivi"
 authors = ["Serhat Tomak"]
 license = "MIT"

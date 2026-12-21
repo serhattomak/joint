@@ -104,7 +104,7 @@ Windows'ta önerilen yer:
 
 `.github/workflows/release.yml` iki yolla çalışır:
 
-- `v*` etiketi push edilince (ör. `v2.0.3`).
+- `v*` etiketi push edilince (ör. `v2.0.4`).
 - `workflow_dispatch` ile elle.
 
 Adımlar:
@@ -135,13 +135,13 @@ Gerekli GitHub secret'ları:
 
 ```json
 {
-  "version": "2.0.3",
+  "version": "2.0.4",
   "notes": "Sürüm notları",
   "pub_date": "2026-12-08T12:00:00Z",
   "platforms": {
     "windows-x86_64": {
       "signature": "<.sig dosyasının içeriği>",
-      "url": "https://github.com/serhattomak/joint/releases/download/v2.0.3/JointVault_2.0.3_x64-setup.exe"
+      "url": "https://github.com/serhattomak/joint/releases/download/v2.0.4/JointVault_2.0.4_x64-setup.exe"
     }
   }
 }
@@ -191,15 +191,15 @@ npx tauri build
 
 Beklenen artefaktlar:
 
-- `src-tauri/target/release/bundle/nsis/JointVault_2.0.3_x64-setup.exe` ve `.sig`
-- `src-tauri/target/release/bundle/msi/JointVault_2.0.3_x64_en-US.msi` ve `.sig`
+- `src-tauri/target/release/bundle/nsis/JointVault_2.0.4_x64-setup.exe` ve `.sig`
+- `src-tauri/target/release/bundle/msi/JointVault_2.0.4_x64_en-US.msi` ve `.sig`
 
 ### 3. Etiketi yayınla
 
 ```bash
 git push origin master
-git tag v2.0.3
-git push origin v2.0.3
+git tag v2.0.4
+git push origin v2.0.4
 ```
 
 Alternatif: GitHub Actions → Release → **Run workflow** (`workflow_dispatch`).
@@ -208,20 +208,20 @@ Alternatif: GitHub Actions → Release → **Run workflow** (`workflow_dispatch`
 
 Release sayfasında şunlar olmalı:
 
-- `JointVault_2.0.3_x64-setup.exe` + `.sig`
-- `JointVault_2.0.3_x64_en-US.msi` + `.sig`
+- `JointVault_2.0.4_x64-setup.exe` + `.sig`
+- `JointVault_2.0.4_x64_en-US.msi` + `.sig`
 - `latest.json`
-- `jointvault-collector-2.0.3.zip`
+- `jointvault-collector-2.0.4.zip`
 
-`latest.json` içindeki `version` 2.0.3, `platforms.windows-x86_64.url` NSIS setup
+`latest.json` içindeki `version` 2.0.4, `platforms.windows-x86_64.url` NSIS setup
 dosyasını ve `signature` dolu olmalı.
 
 ### 5. Gerçek güncellemeyi dene
 
 1. Eski sürümü (ör. 1.5.0) kur.
-2. 2.0.3 yayınlandıktan sonra **Ayarlar → Hakkında → Güncellemeyi denetle**.
+2. 2.0.4 yayınlandıktan sonra **Ayarlar → Hakkında → Güncellemeyi denetle**.
 3. **İndir ve kur** → ilerleme → uygulama kapanır/yeniden açılır.
-4. **Hakkında** sürümünün 2.0.3 olduğunu doğrula.
+4. **Hakkında** sürümünün 2.0.4 olduğunu doğrula.
 
 İmza yanlışsa kurulum reddedilir; paket çalışmaz. Authenticode olmadığı için
 SmartScreen uyarısı sürebilir.
@@ -230,7 +230,7 @@ SmartScreen uyarısı sürebilir.
 
 Otomatik geri alma (rollback) yoktur. Bozuk bir sürüm yayınlandıysa:
 
-1. Düzeltilmiş yeni bir sürüm (ör. 2.0.4) yayınla; updater yalnız daha yeni sürüme
+1. Düzeltilmiş yeni bir sürüm (ör. 2.0.5) yayınla; updater yalnız daha yeni sürüme
    geçer.
 2. Gerekirse kullanıcı eski installer'ı elle kurar.
 3. `latest.json` her zaman son yayını gösterdiği için eski bir sürümü "latest"
@@ -238,7 +238,7 @@ Otomatik geri alma (rollback) yoktur. Bozuk bir sürüm yayınlandıysa:
 
 ## Sürüm çıkarma kontrolü
 
-1. `cd jointvault; npm run version:set 2.0.3` (`package.json`, `tauri.conf.json`,
+1. `cd jointvault; npm run version:set 2.0.4` (`package.json`, `tauri.conf.json`,
    `Cargo.toml`, `extension/manifest.json`).
 2. `cargo check --manifest-path src-tauri/Cargo.toml` ile `Cargo.lock` içindeki `app`
    sürümünü senkronla.
@@ -246,7 +246,7 @@ Otomatik geri alma (rollback) yoktur. Bozuk bir sürüm yayınlandıysa:
 4. `npm run check` + `cargo test --manifest-path src-tauri/Cargo.toml`.
 5. `npm run build`, `npm run package:extension`.
 6. `npx tauri build` (imzalı NSIS/MSI + `.sig`).
-7. Etiket `v2.0.3`, release workflow, sürüm notları.
+7. Etiket `v2.0.4`, release workflow, sürüm notları.
 
 ## Taşınabilir paket kararı
 

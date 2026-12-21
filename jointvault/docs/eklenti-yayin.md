@@ -25,7 +25,7 @@ npm run package:extension
 Paketi yüklemeden önce gözle kontrol:
 
 ```powershell
-tar -tf dev/out/jointvault-collector-2.0.3.zip
+tar -tf dev/out/jointvault-collector-2.0.4.zip
 ```
 
 ## Chrome Web Store adımları
@@ -156,7 +156,7 @@ kararı ve `manifest.firefox.json` ile değerlendirilir. Bu fazda Firefox manife
 
 ```powershell
 cd jointvault
-npm run version:set 2.0.3
+npm run version:set 2.0.4
 npm run verify:extension
 npm run package:extension
 ```
