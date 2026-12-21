@@ -31,6 +31,48 @@ export function detectPlatform(raw: string): Platform {
   return 'other';
 }
 
+/**
+ * yt-dlp'nin tanıdığı medya siteleri (phone.rs `is_known_media_host` ile aynı
+ * liste). Bu adreslerde içerik türüne bakmadan yt-dlp hattı seçilir: sayfanın
+ * HTML'i asla dosya olarak kaydedilmez.
+ */
+const MEDIA_HOSTS = [
+  'youtube.com',
+  'youtu.be',
+  'youtube-nocookie.com',
+  'instagram.com',
+  'instagr.am',
+  'tiktok.com',
+  'twitter.com',
+  'x.com',
+  'facebook.com',
+  'fb.watch',
+  'vimeo.com',
+  'dailymotion.com',
+  'twitch.tv',
+  'kick.com',
+  'soundcloud.com',
+  'reddit.com',
+  'redd.it',
+  'tumblr.com',
+  'bilibili.com',
+  'rumble.com',
+  'streamable.com',
+  'pinterest.com',
+];
+
+export function isMediaPageUrl(raw: string): boolean {
+  const input = raw.trim();
+  if (!input) return false;
+  try {
+    const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(input) ? input : `https://${input}`;
+    const host = new URL(withScheme).hostname.toLowerCase().replace(/\.$/, '');
+    return MEDIA_HOSTS.some((d) => isHost(host, d));
+  } catch {
+    return false;
+  }
+}
+
 // ponytail: dot classes must stay literal so Tailwind picks them up.
 // Kartoteks mürekkep kodu: platform rengi mürekkebe batırılmış hâliyle kullanılır.
 export const PLATFORM_META: Record<Platform, { label: string; dot: string }> = {

@@ -1,14 +1,15 @@
 import { useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { setDownloadState, listDownloadedItems, listOpenDownloadJobs, updateDownloadJob, type DownloadCategory, type DownloadJob } from '@/lib/db/client';
+import { setDownloadState, listDownloadedItems, listOpenDownloadJobs, updateDownloadJob, createItem, listItems, type DownloadCategory, type DownloadJob } from '@/lib/db/client';
 import type { Item } from '@/lib/db/types';
 import { pauseTurboDownload } from './turbo_download';
 import { requestNotificationPermission } from './notifications';
+import { detectPlatform } from './platform';
 
 export type DownloadKind = 'video' | 'audio';
 
-export type DownloadQuality = '360' | '480' | '720' | '1080' | '1440' | '2160';
+export type DownloadQuality = '360' | '480' | '720' | '1080' | '1440' | '2160' | 'best';
 
 export const QUALITY_OPTIONS: { value: DownloadQuality; label: string }[] = [
   { value: '360', label: '360p' },
@@ -167,6 +168,18 @@ export async function pauseAllActiveDownloads(): Promise<PauseAllResult> {
 
   if (turbo + vault > 0) notifyDownloadsChanged();
   return { turbo, vault, failed };
+}
+
+/**
+ * Medya sayfası URL'sini (Facebook reel, YouTube, Instagram…) turbo motoru
+ * yerine yt-dlp hattına verir: arşive kaydeder ve en iyi kalitede indirmeyi
+ * arka planda başlatır. Aynı URL arşivde varsa yeni kayıt açmaz.
+ */
+export async function queueMediaPageDownload(url: string): Promise<Item> {
+  const existing = (await listItems().catch(() => [] as Item[])).find((it) => it.url === url);
+  const item = existing ?? (await createItem({ url, platform: detectPlatform(url), title: null }));
+  void startDownload(item.id, url, 'video', 'best');
+  return item;
 }
 
 export async function startDownload(

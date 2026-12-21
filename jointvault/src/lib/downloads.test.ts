@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { DownloadJob } from '@/lib/db/client';
 import type { Item } from '@/lib/db/types';
+import { isMediaPageUrl } from './platform';
+import { isHtmlContentType } from './turbo_download';
 import {
   CATEGORY_FOLDER,
   destinationPath,
@@ -9,6 +11,29 @@ import {
   pauseTargets,
   sortTransfers,
 } from './downloads';
+
+describe('medya sayfası yönlendirmesi', () => {
+  it('bilinen medya sitelerini yakalar (Facebook reels dahil)', () => {
+    expect(isMediaPageUrl('https://www.facebook.com/reel/1622907669881198')).toBe(true);
+    expect(isMediaPageUrl('https://m.facebook.com/watch/?v=1')).toBe(true);
+    expect(isMediaPageUrl('https://fb.watch/abc/')).toBe(true);
+    expect(isMediaPageUrl('https://www.instagram.com/reel/x/')).toBe(true);
+    expect(isMediaPageUrl('https://www.youtube.com/watch?v=abc')).toBe(true);
+  });
+
+  it('doğrudan dosya ve sahte alan adlarını yakalamaz', () => {
+    expect(isMediaPageUrl('https://video.fist4-1.fna.fbcdn.net/x.mp4')).toBe(false);
+    expect(isMediaPageUrl('https://facebook.com.evil.test/reel/1')).toBe(false);
+    expect(isMediaPageUrl('https://example.com/a.zip')).toBe(false);
+  });
+
+  it('HTML content-type tanınır', () => {
+    expect(isHtmlContentType('text/html; charset=utf-8')).toBe(true);
+    expect(isHtmlContentType('application/xhtml+xml')).toBe(true);
+    expect(isHtmlContentType('video/mp4')).toBe(false);
+    expect(isHtmlContentType(null)).toBe(false);
+  });
+});
 
 describe('destinationPath (kategori klasörleri)', () => {
   it('açıkken dosyayı türüne göre alt klasöre koyar', () => {

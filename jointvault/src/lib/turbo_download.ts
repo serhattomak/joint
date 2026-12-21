@@ -69,6 +69,12 @@ export const DEFAULT_DOWNLOAD_SETTINGS: DownloadSettings = {
   cookie_browser: '',
 };
 
+/** Sunucu HTML sayfası mı döndürdü? (telefon akışındaki `is_html_content_type` ile aynı kural) */
+export function isHtmlContentType(contentType?: string | null): boolean {
+  const ct = (contentType ?? '').trim().toLowerCase();
+  return ct.startsWith('text/html') || ct.startsWith('application/xhtml');
+}
+
 export async function probeUrl(url: string, headers?: RequestHeaders): Promise<ProbeResult> {
   return invoke<ProbeResult>('turbo_probe_url', { url, headers: headers ?? null });
 }

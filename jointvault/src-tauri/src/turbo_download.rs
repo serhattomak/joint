@@ -832,11 +832,12 @@ pub async fn turbo_start_download(app: AppHandle, payload: Value) -> Result<(), 
         .unwrap_or(8)
         .clamp(1, 32) as usize;
     let headers = RequestHeaders::from_value(payload.get("headers"));
-    // Telefon akışı: sunucu HTML sayfa döndürürse dosya yazılmaz.
+    // HTML sayfa yanıtı hiçbir akışta dosya olarak yazılmaz: sayfa URL'leri
+    // yt-dlp hattına gider; motor son kapı olarak HTML'i reddeder.
     let reject_html = payload
         .get("reject_html")
         .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+        .unwrap_or(true);
 
     let trimmed = url.trim();
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {

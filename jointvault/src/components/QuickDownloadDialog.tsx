@@ -30,10 +30,17 @@ import {
   detectCategoryFromFilename,
   type DownloadCategory,
 } from '@/lib/db/client';
-import { formatBytes, destinationPath, uniqueDownloadPath } from '@/lib/downloads';
+import {
+  formatBytes,
+  destinationPath,
+  queueMediaPageDownload,
+  uniqueDownloadPath,
+} from '@/lib/downloads';
+import { isMediaPageUrl } from '@/lib/platform';
 import {
   DEFAULT_DOWNLOAD_SETTINGS,
   getDownloadSettings,
+  isHtmlContentType,
   probeUrl,
   startTurboDownload,
   type DownloadSettings,
@@ -74,6 +81,13 @@ export function QuickDownloadDialog({
 
   const handleProbe = async (targetUrl: string) => {
     if (!targetUrl.trim() || !targetUrl.startsWith('http')) return;
+    // Medya sayfası turbo motorunun işi değil: yoklama .html adı gösterirdi.
+    if (isMediaPageUrl(targetUrl.trim())) {
+      setProbeData(null);
+      setError(null);
+      setFilename('');
+      return;
+    }
     setProbing(true);
     setError(null);
     try {
@@ -131,10 +145,18 @@ export function QuickDownloadDialog({
     }
   };
 
+  const mediaPage = isMediaPageUrl(url);
+
   const handleStart = async (startImmediately: boolean) => {
-    if (!url.trim() || !filename.trim()) return;
+    if (!url.trim() || (!mediaPage && !filename.trim())) return;
     setBusy(true);
     try {
+      if (mediaPage || isHtmlContentType(probeData?.content_type)) {
+        const item = await queueMediaPageDownload(url.trim());
+        onOpenChange(false);
+        onStarted?.(item.id);
+        return;
+      }
       const targetDir = destDir || (await invoke<string>('get_download_dir'));
       const separate = settings?.category_folders ?? DEFAULT_DOWNLOAD_SETTINGS.category_folders;
       // Aynı ada sahip dosya varsa üzerine yazılmaz; ` (2)` eklenir.
@@ -230,6 +252,12 @@ export function QuickDownloadDialog({
             </div>
           </div>
 
+          {mediaPage && (
+            <p className="rounded-md bg-primary/10 p-2 text-xs text-muted-foreground">
+              Video sayfası algılandı: en iyi kalitede arşive eklenip yt-dlp ile indirilir.
+            </p>
+          )}
+
           {/* Dosya Bilgi Kartı */}
           {probeData && (
             <div className="settings-card flex flex-col gap-2 p-3 text-xs">
@@ -316,14 +344,14 @@ export function QuickDownloadDialog({
             variant="outline"
             size="sm"
             onClick={() => void handleStart(false)}
-            disabled={busy || !filename.trim()}
+            disabled={busy || (!mediaPage && !filename.trim())}
           >
             Kuyruğa Ekle
           </Button>
           <Button
             size="sm"
             onClick={() => void handleStart(true)}
-            disabled={busy || !filename.trim()}
+            disabled={busy || (!mediaPage && !filename.trim())}
             className="gap-1.5"
           >
             <Download className="size-4" /> Hemen İndir

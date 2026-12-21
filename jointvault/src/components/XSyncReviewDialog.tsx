@@ -173,8 +173,8 @@ export function XSyncReviewDialog({ onDone, onPickFormat }: XSyncReviewDialogPro
       // (Ayarlar → İndirme). Eklentinin "sormadan indir" menüsü kalite göndermez.
       const wanted = payload.quality;
       const quality: DownloadQuality = (
-        ['360', '480', '720', '1080', '1440', '2160'] as const
-      ).includes(wanted as DownloadQuality)
+        ['360', '480', '720', '1080', '1440', '2160'] as readonly string[]
+      ).includes(wanted ?? '')
         ? (wanted as DownloadQuality)
         : getDefaultQuality();
       // Snapshot existing items once — dedupe + skip-already-downloaded.

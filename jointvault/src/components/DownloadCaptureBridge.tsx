@@ -3,10 +3,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useNotice } from '@/components/ui/notice';
 import { createDownloadJob, detectCategoryFromFilename } from '@/lib/db/client';
-import { destinationPath, uniqueDownloadPath } from '@/lib/downloads';
+import { destinationPath, queueMediaPageDownload, uniqueDownloadPath } from '@/lib/downloads';
+import { isMediaPageUrl } from '@/lib/platform';
 import {
   DEFAULT_DOWNLOAD_SETTINGS,
   getDownloadSettings,
+  isHtmlContentType,
   probeUrl,
   startTurboDownload,
   type RequestHeaders,
@@ -72,7 +74,16 @@ export function DownloadCaptureBridge({ onStarted }: { onStarted?: () => void })
           cookie: payload.cookie ?? null,
           user_agent: payload.user_agent ?? null,
         };
-        const probed = await probeUrl(payload.url, headers).catch(() => null);
+        const probed = isMediaPageUrl(payload.url)
+          ? null
+          : await probeUrl(payload.url, headers).catch(() => null);
+        // Medya sayfası ya da HTML yanıtı: turbo sayfayı .html olarak yazmasın.
+        if (isMediaPageUrl(payload.url) || isHtmlContentType(probed?.content_type)) {
+          const item = await queueMediaPageDownload(payload.url);
+          notice.push({ text: `Medya sayfası arşive eklendi: ${item.url}`, tone: 'ok' });
+          startedRef.current?.();
+          return;
+        }
         const proposed = safeFileName(
           (payload.filename || '').trim() || probed?.filename || '',
           nameFromUrl(payload.url),

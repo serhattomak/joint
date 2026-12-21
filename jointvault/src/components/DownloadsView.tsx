@@ -49,9 +49,12 @@ import {
   cancelMediaDownload,
   clearMediaPausing,
   markMediaPausing,
+  queueMediaPageDownload,
   resumeDownload,
   startDownload,
 } from '@/lib/downloads';
+import { isMediaPageUrl } from '@/lib/platform';
+import { isHtmlContentType } from '@/lib/turbo_download';
 import { describeError } from '@/lib/errors';
 import { downloadNotification } from '@/lib/notifications';
 import { phoneSourceLabel } from '@/lib/phone-access';
@@ -558,7 +561,23 @@ export function DownloadsView({
     }
     setComposerBusy(true);
     try {
+      // Bilinen medya sitesi ya da HTML sayfası: turbo motoru sayfayı dosya
+      // sanıp .html kaydederdi. yt-dlp hattına yönlendir.
+      if (isMediaPageUrl(url)) {
+        await queueMediaPageDownload(url);
+        setComposerUrl('');
+        void reloadVaultItems(true);
+        notice.push({ text: 'Medya sayfası arşive eklendi, indirme başladı.', tone: 'ok' });
+        return;
+      }
       const probe = await probeUrl(url);
+      if (isHtmlContentType(probe.content_type)) {
+        await queueMediaPageDownload(url);
+        setComposerUrl('');
+        void reloadVaultItems(true);
+        notice.push({ text: 'Medya sayfası arşive eklendi, indirme başladı.', tone: 'ok' });
+        return;
+      }
       const baseDir = downloadDir || (await invoke<string>('get_download_dir'));
       const separate = dlSettings?.category_folders ?? true;
       const category = detectCategoryFromFilename(probe.filename);
@@ -613,6 +632,10 @@ export function DownloadsView({
     try {
       const defaultDir = downloadDir || (await invoke<string>('get_download_dir').catch(() => '')) || '';
       for (const line of lines) {
+        if (isMediaPageUrl(line)) {
+          await queueMediaPageDownload(line);
+          continue;
+        }
         const name = line.split('/').pop()?.split('?')[0] || `batch_${Date.now()}`;
         const targetPath = `${defaultDir.replace(/[/\\]+$/, '')}/${name}`;
         await createDownloadJob({
@@ -1271,7 +1294,10 @@ export function DownloadsView({
         open={quickOpen}
         onOpenChange={setQuickOpen}
         initialUrl={quickUrl}
-        onStarted={() => void reloadJobs()}
+        onStarted={() => {
+          void reloadJobs();
+          void reloadVaultItems(true);
+        }}
       />
 
       {/* TOPLU LİNK */}
